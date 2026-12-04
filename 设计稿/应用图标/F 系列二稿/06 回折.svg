@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>ForPhone · 回折</title>
+  <defs>
+    <linearGradient id="inlay" x1="0" y1="0" x2="1" y2="1">
+    <stop stop-color="#DBD5F1"/>
+    <stop offset="1" stop-color="#B7A8D8"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#F3F1EB"/>
+  <path d="M81 58H191Q198 58 195 65L186 84Q185 88 180 88H112V117H160Q169 117 166 124L157 145Q156 149 150 149H112V187Q112 197 104 197H80Q73 197 73 190V149H62Q54 149 54 142V124Q54 117 62 117H73V67Q73 58 81 58Z" fill="url(#inlay)" stroke="#3A3146" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M82 74H177L172 82H104V126H83Z" fill="#F3F1EB" />
+  <path d="M84 141H99V183H86Z" fill="#F3F1EB" />
+  <path d="M64 133H149" fill="none" stroke="#4D405B" stroke-width="5" stroke-linecap="round"/>
+  <path d="M116 86 138 63" fill="none" stroke="#625470" stroke-width="4.2" stroke-linecap="round"/>
+</svg>

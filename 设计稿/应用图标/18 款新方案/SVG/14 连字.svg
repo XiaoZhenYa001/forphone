@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 连字</title>
+  <rect width="256" height="256" fill="#FCE8DB"/>
+  <path fill="#322423" d="M68 190Q61 190 61 183V78Q61 68 71 68H136V94H90V120H119V147H90V183Q90 190 83 190Z"/>
+  <path fill="#A93626" fill-rule="evenodd" d="M130 68H153C180 68 197 85 197 110C197 136 180 153 153 153V183Q153 190 146 190H130Q124 190 124 184V74Q124 68 130 68Z
+    M153 94V127C164 127 171 121 171 110C171 100 164 94 153 94Z"/>
+</svg>

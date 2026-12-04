@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>ForPhone · 暗槽</title>
+  <defs>
+    <filter id="lift" x="-25%" y="-25%" width="155%" height="160%" color-interpolation-filters="sRGB">
+    <feDropShadow dx="0.6" dy="2" stdDeviation="2.1" flood-color="#291C47" flood-opacity=".16"/>
+    </filter>
+    <linearGradient id="sleeve" x1="0" y1="0" x2="1" y2="1">
+    <stop stop-color="#284B4C"/>
+    <stop offset="1" stop-color="#193239"/>
+    </linearGradient>
+    <linearGradient id="wedge" x1="0" y1="0" x2="1" y2="1">
+    <stop stop-color="#5D8379"/>
+    <stop offset="1" stop-color="#3E605C"/>
+    </linearGradient>
+    <linearGradient id="slider" x1="0" y1="0" x2="1" y2="1">
+    <stop stop-color="#B3D8C8"/>
+    <stop offset="1" stop-color="#7EAC9C"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#E6F0EB"/>
+  <g filter="url(#lift)">
+  <path d="M84 58H188Q200 58 200 70V83Q200 94 188 94H116V187Q116 198 104 198H84Q72 198 72 186V71Q72 58 84 58Z" fill="url(#sleeve)" />
+  <path d="M82 58H123Q116 61 116 71V92L72 108V71Q72 58 82 58Z" fill="url(#wedge)" />
+  <path d="M65 117H158Q170 117 170 128V139Q170 150 158 150H65Q55 150 55 141V126Q55 117 65 117Z" fill="url(#slider)" />
+  <path d="M73 117H111V150H73Z" fill="#253E40" />
+  <path d="M109 117H117V150H109Q113 134 109 117Z" fill="#14292C" />
+  <path d="M151 126H154Q157 126 157 129V138Q157 141 154 141H151Q148 141 148 138V129Q148 126 151 126Z" fill="#456E63" />
+  </g>
+</svg>

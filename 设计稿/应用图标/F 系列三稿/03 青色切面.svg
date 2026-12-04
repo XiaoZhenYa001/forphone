@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>ForPhone · 青色切面</title>
+  <rect width="256" height="256" fill="#EBF2EB"/>
+  <path fill="#1B4141" d="M94 58H199L188 76L174 89H119L113 118H172L163 135L149 150H107L100 185L88 197H65L74 150H59L47 137L60 118H80L90 67Z"/>
+  <path fill="#61978E" d="M94 58H133L90 102L90 67Z"/>
+  <path fill="#32665F" d="M80 118 113 118 119 89 90 102Z"/>
+  <path fill="#A0C9B8" d="M60 118H80L102 132L74 150H59L47 137Z"/>
+  <path fill="#61978E" d="M80 118H172L163 135L149 150H107L74 150L102 132Z"/>
+  <path fill="#C6DDCD" d="M60 118H80L102 132H50.4Z"/>
+</svg>

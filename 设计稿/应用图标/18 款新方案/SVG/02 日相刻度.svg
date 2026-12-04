@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 日相刻度</title>
+  <defs>
+    <linearGradient id="sun" x1="102" y1="94" x2="152" y2="160" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFE7A4"/>
+      <stop offset="1" stop-color="#FFAB52"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#26194A"/>
+  <circle cx="128" cy="128" r="42" fill="url(#sun)"/>
+  <path d="M128 86C151 86 170 105 170 128H128Z" fill="#FFEFC7"/>
+  <path d="M128 58A70 70 0 1 1 58 128" fill="none" stroke="#AE92F3" stroke-width="11" stroke-linecap="round"/>
+  <path d="M67 93L72 85M85 72L93 67" stroke="#6F5B9C" stroke-width="10" stroke-linecap="round"/>
+  <path d="M128 78V115Q128 128 141 128H151" fill="none" stroke="#26194A" stroke-width="8" stroke-linecap="round"/>
+</svg>

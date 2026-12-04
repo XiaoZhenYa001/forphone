@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 侧扣</title>
+  <rect width="256" height="256" fill="#EEF0FF"/>
+  <path d="M89 65H145C157 65 164 72 164 83V89C164 94 161 97 156 98
+           C140 101 128 113 128 128C128 143 140 155 156 158C161 159 164 162 164 167
+           V173C164 184 157 191 145 191H89C74 191 63 180 63 165V91C63 76 74 65 89 65Z"
+        fill="#292F63"/>
+  <path d="M188 105C193 105 196 109 196 114V142C196 147 193 151 188 151H165
+           C152 151 141 141 141 128C141 115 152 105 165 105Z"
+        fill="#6E65DA"/>
+  <path d="M177 120V136" fill="none" stroke="#F7F5FF" stroke-width="7" stroke-linecap="round"/>
+</svg>

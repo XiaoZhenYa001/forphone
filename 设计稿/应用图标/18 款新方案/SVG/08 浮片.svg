@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 浮片</title>
+  <defs>
+    <linearGradient id="mint" x1="88" y1="70" x2="159" y2="159" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E2FFF1"/>
+      <stop offset="1" stop-color="#9FE9CF"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#15362F"/>
+  <path d="M69 143L116 176C123 181 130 181 137 176L187 140
+           C193 136 201 140 201 147C201 151 199 154 196 156L145 194
+           C134 201 118 201 106 193L60 159C56 156 54 153 55 149
+           C56 142 63 139 69 143Z"
+        fill="#51B599"/>
+  <path d="M59 106L111 67C122 59 133 59 144 66L196 103
+           C203 108 203 115 196 120L143 160C133 167 122 167 112 160L59 122
+           C52 117 52 111 59 106Z"
+        fill="url(#mint)"/>
+  <path d="M151 114L168 101" fill="none" stroke="#246753" stroke-width="9" stroke-linecap="round"/>
+</svg>

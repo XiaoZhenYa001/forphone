@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>ForPhone · 翻边</title>
+  <defs>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#F7F3FF"/>
+      <stop offset=".58" stop-color="#C7C7FF"/>
+      <stop offset="1" stop-color="#9293EB"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0" y1="0" x2=".75" y2="1">
+      <stop stop-color="#5D69CB"/>
+      <stop offset="1" stop-color="#3F488D"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#222444"/>
+  <path d="M71 77L96 55H193Q202 55 199 63L190 86Q189 90 184 90H115V119H171Q178 119 174 126L162 145Q159 151 153 151H115V190L105 200H78Q71 200 71 193V151H59Q52 151 52 144V126Q52 119 59 119H71Z"
+        fill="url(#rim)"/>
+  <path d="M82 81L101 65H190L181 85H109V127H165L154 145H109V185L101 193H82V145H61V127H82Z"
+        fill="url(#face)"/>
+  <path d="M71 77L96 55H127L104 65H101L82 81L71 101Z" fill="#F4ECFF"/>
+  <path d="M52 126Q52 119 59 119H124L115 127H61V144L52 144Z" fill="#E3DCFF"/>
+  <path d="M124 119H171Q178 119 174 126L172 130L165 127H115Z" fill="#ABADEF"/>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 屏内日光</title>
+  <rect width="256" height="256" fill="#FFF1D9"/>
+  <rect x="74" y="51" width="108" height="154" rx="27" fill="#4B2863"/>
+  <rect x="85" y="62" width="86" height="132" rx="18" fill="#FBE4B4"/>
+  <path d="M85 149C110 151 131 160 171 181V176C171 186 163 194 153 194H103C93 194 85 186 85 176Z" fill="#EDCC9E"/>
+  <circle cx="128" cy="120" r="17" fill="#C65230"/>
+  <path d="M128 90V94M128 146V150M98 120H102M154 120H158M107 99L110 102M146 138L149 141M107 141L110 138M146 102L149 99" fill="none" stroke="#C65230" stroke-width="6.5" stroke-linecap="round"/>
+  <path d="M116 179H140" stroke="#4B2863" stroke-width="5" stroke-linecap="round"/>
+</svg>

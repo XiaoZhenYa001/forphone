@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>ForPhone · 滑槽</title>
+  <defs>
+    <linearGradient id="slide" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#609686"/>
+      <stop offset="1" stop-color="#35695E"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#E6F1EA"/>
+  <path d="M88 55H194Q201 55 199 62L193 75L180 88H118V113H82V63Q82 55 88 55Z
+           M82 157H118V191Q118 199 110 199H90Q82 199 82 191Z"
+        fill="#284440"/>
+  <path d="M62 119H169Q174 119 172 125L160 147Q158 151 153 151H62Q54 151 54 143V127Q54 119 62 119Z"
+        fill="url(#slide)"/>
+  <path d="M68 129V141" fill="none" stroke="#D6EADD" stroke-width="5.5" stroke-linecap="round"/>
+</svg>

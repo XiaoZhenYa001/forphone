@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>ForPhone · 软弯</title>
+  <defs>
+    <linearGradient id="soft" x1="0" y1="0" x2="1" y2="1">
+    <stop stop-color="#706098"/>
+    <stop offset="1" stop-color="#46365F"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="1" y2="1">
+    <stop stop-color="#BAA4E8"/>
+    <stop offset="1" stop-color="#9E88CF"/>
+    </linearGradient>
+    <linearGradient id="lip" x1="0" y1="0" x2="1" y2="1">
+    <stop stop-color="#9580BB"/>
+    <stop offset="1" stop-color="#726091"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#EEEAF8"/>
+  <path d="M61 120H74C77 120 78 117 78 113V109C78 71 103 51 138 51H184C197 51 204 58 202 71C201 85 192 93 180 93H146C126 93 118 101 118 116V118Q118 120 121 120H156C169 120 176 126 174 137S165 153 151 153H131C120 153 115 159 114 170L113 181C112 195 103 204 89 204C75 204 68 194 70 178L72 158Q73 153 68 153H61C51 153 46 148 46 137S51 120 61 120Z" fill="url(#soft)" />
+  <path d="M78 113V109C78 71 103 51 138 51H166C138 54 109 65 99 82C90 96 88 107 78 118Z" fill="url(#ribbon)" />
+  <path d="M61 120H96C88 123 86 130 83 139C81 146 78 151 72 153H61C51 153 46 148 46 137S51 120 61 120Z" fill="url(#lip)" />
+</svg>

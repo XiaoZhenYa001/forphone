@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 快取</title>
+  <defs>
+    <linearGradient id="gold" x1="142" y1="105" x2="191" y2="151" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFE59D"/>
+      <stop offset="1" stop-color="#F8B94E"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#223B50"/>
+  <path d="M89 61H108C125 61 139 75 139 92V99C121 106 116 117 116 128
+           C116 139 121 150 139 157V164C139 181 125 195 108 195H89
+           C72 195 58 181 58 164V92C58 75 72 61 89 61Z"
+        fill="#A7D7E2"/>
+  <circle cx="97" cy="96" r="12" fill="#294F64"/>
+  <circle cx="97" cy="160" r="12" fill="#294F64"/>
+  <path d="M148 101H172C187 101 199 113 199 128C199 143 187 155 172 155H148
+           C133 155 121 143 121 128C121 113 133 101 148 101Z"
+        fill="url(#gold)"/>
+  <path d="M168 117L179 128L168 139" fill="none" stroke="#5C4521" stroke-width="8"
+        stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

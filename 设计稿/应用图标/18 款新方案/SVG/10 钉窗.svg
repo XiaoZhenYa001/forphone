@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 钉窗</title>
+  <rect width="256" height="256" fill="#54413A"/>
+  <path d="M75 106C75 95 84 86 95 86H160C171 86 180 95 180 106V165
+           C180 176 171 185 160 185H95C84 185 75 176 75 165Z"
+        fill="#BA826A"/>
+  <path d="M64 92C64 81 73 72 84 72H149C160 72 169 81 169 92V151
+           C169 162 160 171 149 171H84C73 171 64 162 64 151Z"
+        fill="#FFDDAB"/>
+  <path d="M144 97L157 75L152 70C148 66 148 60 152 56
+           C156 52 162 52 166 56L196 86C200 90 200 96 196 100
+           C192 104 186 104 182 100L177 95L155 108L157 119L151 125L127 101
+           L133 95Z"
+        fill="#342426" stroke="#54413A" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M141 114L120 134" fill="none" stroke="#342426" stroke-width="8" stroke-linecap="round"/>
+</svg>

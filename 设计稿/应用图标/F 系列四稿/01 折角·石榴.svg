@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>ForPhone · 石榴折角</title>
+  <rect width="256" height="256" fill="#F8EDE8"/>
+  <path d="M110 56H201L194 78L180 90H132L102 185L89 200H56L92 77Z" fill="#342A38"/>
+  <path d="M110 56H149L105 90L81 111L92 77Z" fill="#AF3E55"/>
+  <path d="M60 117H178L169 140L155 149H49Q45 149 46.4 145.2L56 119.6Q57 117 60 117Z" fill="#DB605E"/>
+  <path d="M151 117H178L169 140L155 149H117Z" fill="#872E49"/>
+</svg>

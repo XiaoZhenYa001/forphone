@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>ForPhone · 穿带</title>
+  <defs>
+    <filter id="lift" x="-25%" y="-25%" width="155%" height="160%" color-interpolation-filters="sRGB">
+    <feDropShadow dx="0.6" dy="2" stdDeviation="2.1" flood-color="#291C47" flood-opacity=".16"/>
+    </filter>
+    <linearGradient id="post" x1="0" y1="0" x2="1" y2="1">
+    <stop stop-color="#49405E"/>
+    <stop offset="1" stop-color="#302940"/>
+    </linearGradient>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1">
+    <stop stop-color="#5B5275"/>
+    <stop offset="1" stop-color="#392F51"/>
+    </linearGradient>
+    <linearGradient id="band" x1="0" y1="0" x2="1" y2="1">
+    <stop stop-color="#AA9AE9"/>
+    <stop offset="1" stop-color="#8875D1"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#F3F0F9"/>
+  <g filter="url(#lift)">
+  <path d="M73 94 116 52H193Q203 52 199 62L190 82Q188 87 182 87H114V192Q114 202 104 202H80Q70 202 70 192V103Q70 98 73 94Z" fill="url(#post)" />
+  <path d="M116 52H193Q203 52 199 62L190 82Q188 87 182 87H112Z" fill="url(#top)" />
+  <path d="M70 108V103Q70 98 74 93L109 58Q112 54 118 52L114 87Z" fill="#AC9BE8" />
+  <path d="M63 114H165Q174 114 171 122L159 144Q158 147 153 147H63Q57 147 57 141V120Q57 114 63 114Z" fill="url(#band)" />
+  <path d="M70 147H114L114 162Z" fill="#665786" />
+  <path d="M138 147 169 115Q174 116 171 122L159 144Q157 147 153 147Z" fill="#57486E" />
+  </g>
+</svg>

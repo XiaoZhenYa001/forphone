@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>ForPhone · 橙色折角</title>
+  <rect width="256" height="256" fill="#F7E9DB"/>
+  <path fill="#292A36" d="M110 56H201L194 78L180 90H132L102 185L89 200H56L92 77Z"/>
+  <path fill="#CE6144" d="M110 56H149L105 90L81 111L92 77Z"/>
+  <path fill="#E77550" d="M57 117H178L169 140L155 149H45Z"/>
+  <path fill="#F58D64" d="M57 117H121L86 149H45Z"/>
+  <path fill="#AA4838" d="M151 117H178L169 140L155 149H117Z"/>
+</svg>

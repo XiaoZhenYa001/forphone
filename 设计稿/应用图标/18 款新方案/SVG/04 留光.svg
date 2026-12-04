@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 留光</title>
+  <rect width="256" height="256" fill="#103B3A"/>
+  <path d="M62 159H194" stroke="#CFF6D4" stroke-width="13" stroke-linecap="round"/>
+  <path d="M80 140C80 113 102 91 128 91C154 91 176 113 176 140Z" fill="#FFD584"/>
+  <path d="M128 91C154 91 176 113 176 140H128Z" fill="#FFAB53"/>
+  <path d="M128 59V70M78 77L86 85M178 77L170 85" stroke="#FFE7A5" stroke-width="10" stroke-linecap="round"/>
+  <path d="M96 186H160" stroke="#77CBB6" stroke-width="10" stroke-linecap="round"/>
+</svg>

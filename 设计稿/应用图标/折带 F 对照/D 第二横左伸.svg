@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1254" height="1254" viewBox="0 0 1254 1254">
+  <title>折带 F，第二横向左探出，左右上下沿对齐</title>
+  <defs>
+    <linearGradient id="field" x2=".85" y2="1" gradientUnits="objectBoundingBox"><stop stop-color="#f3f1f8"/><stop offset="1" stop-color="#edecf4"/></linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2=".95" y2=".9"><stop stop-color="#373247"/><stop offset="1" stop-color="#2b273b"/></linearGradient>
+    <linearGradient id="fold" x1="0" y1="0" x2="1" y2=".8"><stop stop-color="#9c90e3"/><stop offset="1" stop-color="#8272cc"/></linearGradient>
+    <linearGradient id="handle" x1="0" y1="0" x2="1" y2=".18"><stop stop-color="#9485e2"/><stop offset=".8" stop-color="#8879d7"/><stop offset="1" stop-color="#7869bd"/></linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="148%" height="155%"><feGaussianBlur stdDeviation="14"/></filter>
+    <path id="grip" d="M 312 570 H 254 Q 213 570 213 611 V 725 Q 213 766 254 766 H 312 Z"/>
+    <path id="upper" d="M 548 255 H 926 C 956 255 972 268 972 290 Q 972 301 964 315 L 907 430 Q 894 457 868 457 H 529 V 279 Q 529 255 548 255 Z"/>
+    <path id="middle" d="M 524 570 H 774 Q 818 570 818 610 Q 818 619 810 635 L 762 738 Q 749 766 724 766 H 524 Z"/>
+    <path id="post" d="M 303 513 L 529 452 V 951 Q 529 999 486 999 H 346 Q 303 999 303 956 Z"/>
+    <path id="hinge" d="M 303 543 V 513 Q 303 482 325 457 L 505 277 Q 522 258 539 256 Q 529 260 529 281 V 455 Q 518 455 504 461 Z"/>
+  </defs>
+  <rect width="1254" height="1254" fill="url(#field)"/>
+  <g transform="translate(0 0)">
+    <g opacity=".16" transform="translate(8 16)" filter="url(#shadow)" fill="#514761">
+      <use href="#grip"/><use href="#upper"/><use href="#middle"/><use href="#post"/><use href="#hinge"/>
+    </g>
+    <use href="#grip" fill="url(#handle)"/>
+    <use href="#upper" fill="url(#ink)"/>
+    <use href="#middle" fill="url(#ink)"/>
+    <path d="M 525 570 H 757 Q 751 570 742 579 L 529 766 H 525 Z" fill="url(#fold)"/>
+    <use href="#post" fill="url(#ink)"/>
+    <use href="#hinge" fill="url(#fold)"/>
+  </g>
+</svg>

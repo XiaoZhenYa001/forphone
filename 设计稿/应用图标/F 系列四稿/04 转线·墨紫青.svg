@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>ForPhone · 墨紫青转线</title>
+  <rect width="256" height="256" fill="#EEEAF8"/>
+  <path d="M85 55H195Q201 55 198 61L186 84Q184 88 178 88H115V116H164Q171 116 168 123L156 146Q154 150 148 150H115V193Q115 200 108 200H83Q76 200 76 193V150H61Q54 150 54 143V123Q54 116 61 116H76V64Q76 55 85 55Z"
+        fill="#FBFAFF" stroke="#372957" stroke-width="8.5" stroke-linejoin="round"/>
+  <path d="M175 72H113Q102 72 102 83V119Q102 133 116 133H149M69 133H81Q92 133 92 144V181"
+        fill="none" stroke="#247E81" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

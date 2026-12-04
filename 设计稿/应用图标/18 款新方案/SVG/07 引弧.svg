@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 引弧</title>
+  <defs>
+    <linearGradient id="lilac" x1="112" y1="84" x2="195" y2="173" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E3D7FF"/>
+      <stop offset="1" stop-color="#9C7CFB"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#282340"/>
+  <path d="M168 70H110C86 70 68 88 68 112V144C68 168 86 186 110 186H168"
+        fill="none" stroke="#F5EEFF" stroke-width="18" stroke-linecap="round"/>
+  <path d="M185 101H149C130 101 118 112 106 128C118 144 130 155 149 155H185
+           C193 155 199 149 199 141V115C199 107 193 101 185 101Z"
+        fill="url(#lilac)"/>
+  <path d="M177 118V138" stroke="#45347B" stroke-width="8" stroke-linecap="round"/>
+</svg>

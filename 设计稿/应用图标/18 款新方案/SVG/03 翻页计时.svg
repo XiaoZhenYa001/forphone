@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 翻页计时</title>
+  <defs>
+    <clipPath id="faces">
+      <path d="M63 74H193V122H63ZM63 132H193V172H63Z"/>
+    </clipPath>
+  </defs>
+  <rect width="256" height="256" fill="#E8E1FD"/>
+  <rect x="54" y="79" width="148" height="106" rx="25" fill="#2E2455"/>
+  <path d="M63 98C63 85 73 74 87 74H169C183 74 193 85 193 98V122H63Z" fill="#6650BE"/>
+  <path d="M63 132H193V147C193 161 183 172 169 172H87C73 172 63 161 63 147Z" fill="#997DF1"/>
+  <g clip-path="url(#faces)" fill="none" stroke="#FAF1FF" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="91" y="97" width="27" height="52" rx="11"/>
+    <path d="M164 97H138V120H155Q165 120 165 130V139Q165 149 155 149H137"/>
+  </g>
+  <path d="M177 132H193V147C193 161 183 172 169 172H158Z" fill="#FFCB7D"/>
+</svg>

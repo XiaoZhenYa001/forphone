@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 交环</title>
+  <rect width="256" height="256" fill="#D5F3EA"/>
+  <path fill="#105A50" d="M59 147C59 119 82 96 110 96H137V115H110C93 115 79 129 79 147C79 164 93 178 110 178C121 178 130 173 136 165L151 178C142 190 127 198 110 198C82 198 59 175 59 147Z"/>
+  <path fill="#27836C" d="M197 109C197 137 174 160 146 160H119V141H146C163 141 177 127 177 109C177 92 163 78 146 78C135 78 126 83 120 91L105 78C114 66 129 58 146 58C174 58 197 81 197 109Z"/>
+  <path d="M111 147L145 109" fill="none" stroke="#105A50" stroke-width="18" stroke-linecap="round"/>
+</svg>

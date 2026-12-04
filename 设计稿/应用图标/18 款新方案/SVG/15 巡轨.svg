@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 巡轨</title>
+  <rect width="256" height="256" fill="#172745"/>
+  <g fill="none" stroke="#ACCBFA" stroke-width="21" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M74 153V109Q74 100 81 93L105 69Q112 62 121 62H157"/>
+    <path d="M99 194H135Q144 194 151 187L175 163Q182 156 182 147V103"/>
+  </g>
+  <circle cx="128" cy="128" r="20" fill="#D9F885"/>
+</svg>

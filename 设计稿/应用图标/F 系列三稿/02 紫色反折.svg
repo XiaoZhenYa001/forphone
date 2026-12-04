@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>ForPhone · 紫色反折</title>
+  <rect width="256" height="256" fill="#24203B"/>
+  <path fill="#C9BDEB" d="M102 57H189L205 69L195 94H130L117 120H173L164 140L154 152H105L86 198H52L70 152H52L64 120H83L98 65Z"/>
+  <path fill="#AD9CEA" d="M102 57H163L130 94L83 120L98 65Z"/>
+  <path fill="#E5DDFA" d="M163 57H189L205 69L195 94H130Z"/>
+  <path fill="#8775C3" d="M64 120H117L105 152H52Z"/>
+  <path fill="#E5DDFA" d="M137 120H173L164 140L154 152H105Z"/>
+  <path fill="#F4ECFF" d="M102 57H163L156 64H98Z"/>
+</svg>

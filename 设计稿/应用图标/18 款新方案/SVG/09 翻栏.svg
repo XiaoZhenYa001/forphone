@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 翻栏</title>
+  <defs>
+    <linearGradient id="red" x1="139" y1="108" x2="191" y2="149" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A33D36"/>
+      <stop offset="1" stop-color="#E66952"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="#FFEBDA"/>
+  <path d="M79 76H136V180H79C68 180 61 172 61 161V95C61 84 68 76 79 76Z"
+        fill="#502A34"/>
+  <path d="M136 76L184 55C191 52 197 57 197 64V152C197 159 194 164 188 166
+           L136 188C130 190 125 186 125 180V94C125 84 130 79 136 76Z"
+        fill="url(#red)"/>
+  <path d="M174 105L174 129" stroke="#FFF2E5" stroke-width="9" stroke-linecap="round"/>
+</svg>

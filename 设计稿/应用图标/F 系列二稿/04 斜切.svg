@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 256 256">
+  <title>ForPhone · 斜切</title>
+  <defs>
+    
+  </defs>
+  <rect width="256" height="256" fill="#F9EBDD"/>
+  <path d="M98 53H206L198 78 186 88H133L123 117H172L161 149H112L94 202H57L75 149H48L59 117H86L103 68Z" fill="#302E38" />
+  <path d="M98 53H151L110 88 86 117 103 68Z" fill="#D46446" />
+  <path d="M59 117H124L91 149H48Z" fill="#E58059" />
+  <path d="M155 117H172L161 149H122Z" fill="#B65039" />
+</svg>
