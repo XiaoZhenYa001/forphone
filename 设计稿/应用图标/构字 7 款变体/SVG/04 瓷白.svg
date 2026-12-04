@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 构字 · 瓷白</title>
+  <rect width="256" height="256" fill="#F5F2EA"/>
+  <path d="M68 56H87L100 69V184L87 199H68Q56 199 56 187V68Q56 56 68 56Z" fill="#2C2738"/>
+  <path d="M112 68L124 56H188Q200 56 200 68V85Q200 97 188 97H124L112 85Z" fill="#2C2738"/>
+  <path d="M112 123L124 111H168Q180 111 180 123V138Q180 150 168 150H124L112 138Z" fill="#A74438"/>
+</svg>

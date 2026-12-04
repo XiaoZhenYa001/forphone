@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 构字 · 对榫</title>
+  <rect width="256" height="256" fill="#27204D"/>
+  <path d="M62 68C62 61 67 56 74 56H187C194 56 199 61 199 68V82C199 89 194 94 187 94H114L99 109H62Z" fill="#EEE6FF"/>
+  <path d="M62 122H104L119 107H165C172 107 177 112 177 119V132C177 139 172 144 165 144H104V186C104 193 99 198 92 198H74C67 198 62 193 62 186Z" fill="#AD93FA"/>
+</svg>

@@ -17,6 +17,9 @@ class LightService : Service() {
         private const val EXTEND = "extend_timer"
         private const val STOP = "stop_timer"
         private const val HIDE = "hide_sidebar"
+        private const val PIN_REF = "pin_reference"
+        private const val CLOSE_REF = "close_reference"
+
         private val endTime = MutableStateFlow(0L)
         private val sessionMs = MutableStateFlow(0L)
         internal val deadline = endTime.asStateFlow()
@@ -26,8 +29,12 @@ class LightService : Service() {
         internal fun start(context: Context, seconds: Int) = send(context, START, seconds)
         internal fun extend(context: Context, deltaSeconds: Int) = send(context, EXTEND, deltaSeconds)
         internal fun stop(context: Context) = send(context, STOP)
+        internal fun pinReference(context: Context) = send(context, PIN_REF)
+        internal fun closeReference(context: Context) = send(context, CLOSE_REF)
+
         private fun send(context: Context, action: String?, seconds: Int = 0) {
-            val intent = Intent(context, LightService::class.java).setAction(action)
+            val intent = Intent(context, LightService::class.java)
+                .setAction(action)
                 .putExtra(DURATION, seconds)
             context.startForegroundService(intent)
         }
@@ -37,6 +44,8 @@ class LightService : Service() {
     private val expire = Runnable { endSession(); refresh() }
     private var lock: PowerManager.WakeLock? = null
     private var sidebar: LightSidebar? = null
+    private var referenceOverlay: ReferenceOverlay? = null
+
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             sidebar?.collapse()
@@ -45,13 +54,17 @@ class LightService : Service() {
         }
     }
     private val overlayChanged = AppOpsManager.OnOpChangedListener { _, _ ->
-        main.post { if (sidebar != null && !Settings.canDrawOverlays(this)) refresh() }
+        main.post {
+            if ((sidebar != null || referenceOverlay != null) && !Settings.canDrawOverlays(this)) {
+                refresh()
+            }
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel(CHANNEL, "屏幕常亮", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL, "ForPhone 贴边与常亮服务", NotificationManager.IMPORTANCE_LOW)
         )
         registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
         getSystemService(AppOpsManager::class.java).startWatchingMode(
@@ -66,6 +79,8 @@ class LightService : Service() {
             EXTEND -> extendSession(intent.getIntExtra(DURATION, 0))
             STOP -> endSession()
             HIDE -> options().edit().putBoolean(SIDEBAR, false).apply()
+            PIN_REF -> Unit // Bitmap already committed in ReferenceStore; refresh() attaches it
+            CLOSE_REF -> ReferenceStore.clearActive()
         }
         refresh()
         return if (sidebar == null) START_NOT_STICKY else START_STICKY
@@ -118,32 +133,73 @@ class LightService : Service() {
 
     private fun refresh() {
         val prefs = options()
-        val requested = prefs.getBoolean(SIDEBAR, false)
-        if (requested && Settings.canDrawOverlays(this)) {
+        val canOverlay = Settings.canDrawOverlays(this)
+
+        // 1. Sync floating reference snippet
+        val refBitmap = ReferenceStore.activeBitmap.value
+        if (refBitmap != null && canOverlay) {
+            try {
+                val holder = referenceOverlay ?: ReferenceOverlay(this) {
+                    ReferenceStore.clearActive()
+                    refresh()
+                }.also { referenceOverlay = it }
+                holder.sync(refBitmap)
+            } catch (_: WindowManager.BadTokenException) {
+                clearReferenceOverlay()
+            } catch (_: SecurityException) {
+                clearReferenceOverlay()
+            }
+        } else {
+            if (refBitmap != null) ReferenceStore.clearActive()
+            removeReferenceOverlay()
+        }
+
+        // 2. Sync edge sidebar
+        val requestedSidebar = prefs.getBoolean(SIDEBAR, false)
+        if (requestedSidebar && canOverlay) {
             try {
                 val edge = sidebar ?: LightSidebar(
                     context = this,
                     onStart = { beginSession(it); refresh() },
                     onExtend = { extendSession(it); refresh() },
-                    onStop = { endSession(); refresh() }
+                    onStop = { endSession(); refresh() },
+                    onCloseReference = {
+                        ReferenceStore.clearActive()
+                        refresh()
+                    }
                 ).also { sidebar = it }
                 edge.sync(
                     leftEdge = prefs.getBoolean(LEFT, false),
                     offsetYFraction = edgeOffsetY(),
                     deadline = endTime.value,
-                    totalMs = sessionMs.value
+                    totalMs = sessionMs.value,
+                    hasReference = ReferenceStore.activeBitmap.value != null
                 )
-            } catch (_: WindowManager.BadTokenException) { disableSidebar() }
-              catch (_: SecurityException) { disableSidebar() }
+            } catch (_: WindowManager.BadTokenException) {
+                disableSidebar()
+            } catch (_: SecurityException) {
+                disableSidebar()
+            }
         } else {
-            if (requested) disableSidebar() else removeSidebar()
+            if (requestedSidebar) disableSidebar() else removeSidebar()
         }
-        if (lock == null && sidebar == null) {
+
+        if (lock == null && sidebar == null && referenceOverlay == null) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         } else {
             getSystemService(NotificationManager::class.java).notify(NOTICE, notification())
         }
+    }
+
+    private fun removeReferenceOverlay() {
+        referenceOverlay?.remove()
+        referenceOverlay = null
+    }
+
+    private fun clearReferenceOverlay() {
+        ReferenceStore.clearActive()
+        removeReferenceOverlay()
     }
 
     private fun removeSidebar() {
@@ -160,16 +216,31 @@ class LightService : Service() {
     private fun notification(): Notification {
         val immutable = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), immutable)
-        val active = endTime.value > 0
-        val action = if (active) STOP else HIDE
-        val control = PendingIntent.getService(this, 1, Intent(this, LightService::class.java).setAction(action), immutable)
+        val activeTimer = endTime.value > 0L
+        val activeRef = ReferenceStore.activeBitmap.value != null
+
+        val title = when {
+            activeTimer && activeRef -> "屏幕常亮与悬浮参考图运行中"
+            activeTimer -> "屏幕常亮中"
+            activeRef -> "悬浮参考图已贴出"
+            else -> "侧边栏已开启"
+        }
+        val text = when {
+            activeTimer -> "到时自动恢复系统休眠"
+            activeRef -> "单指拖动、双指缩放，点右上角 × 关闭"
+            else -> "点按屏幕边缘即可展开快捷工具"
+        }
+
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_sun).setOngoing(true).setOnlyAlertOnce(true)
-            .setContentTitle(if (active) "屏幕常亮中" else "侧边栏已开启")
-            .setContentText(if (active) "到时自动恢复系统休眠" else "点按屏幕边缘即可设置常亮时长")
-            .setContentIntent(open).setShowWhen(active)
+            .setSmallIcon(R.drawable.ic_sun)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(open)
+            .setShowWhen(activeTimer)
             .apply {
-                if (active) {
+                if (activeTimer) {
                     setWhen(System.currentTimeMillis() + (endTime.value - SystemClock.elapsedRealtime()))
                     setUsesChronometer(true)
                     setChronometerCountDown(true)
@@ -179,16 +250,39 @@ class LightService : Service() {
                         immutable
                     )
                     addAction(Notification.Action.Builder(null, "+5 分钟", addFive).build())
+                    val stopTimer = PendingIntent.getService(
+                        this@LightService, 1,
+                        Intent(this@LightService, LightService::class.java).setAction(STOP),
+                        immutable
+                    )
+                    addAction(Notification.Action.Builder(null, "结束常亮", stopTimer).build())
+                }
+                if (activeRef) {
+                    val closeRef = PendingIntent.getService(
+                        this@LightService, 3,
+                        Intent(this@LightService, LightService::class.java).setAction(CLOSE_REF),
+                        immutable
+                    )
+                    addAction(Notification.Action.Builder(null, "关闭参考图", closeRef).build())
+                }
+                if (!activeTimer && !activeRef) {
+                    val hideEdge = PendingIntent.getService(
+                        this@LightService, 1,
+                        Intent(this@LightService, LightService::class.java).setAction(HIDE),
+                        immutable
+                    )
+                    addAction(Notification.Action.Builder(null, "关闭侧边栏", hideEdge).build())
                 }
             }
-            .addAction(Notification.Action.Builder(null, if (active) "提前结束" else "关闭侧边栏", control).build())
             .build()
     }
 
     override fun onBind(intent: Intent?) = null
+
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         endSession()
+        removeReferenceOverlay()
         removeSidebar()
         getSystemService(AppOpsManager::class.java).stopWatchingMode(overlayChanged)
         unregisterReceiver(screenOff)

@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -20,6 +21,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -29,8 +31,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -130,9 +136,15 @@ class MainActivity : ComponentActivity() {
         if (sidebar) LightService.reconcile(this)
     }
 
-    private fun resetEdgeOffset() {
-        options().edit().putFloat(EDGE_OFFSET_Y, DEFAULT_EDGE_OFFSET_Y).apply()
+    private fun changeEdgeOffset(newOffset: Float) {
+        val clamped = newOffset.coerceIn(MIN_EDGE_OFFSET_Y, MAX_EDGE_OFFSET_Y)
+        edgeOffset = clamped
+        options().edit().putFloat(EDGE_OFFSET_Y, clamped).apply()
         if (sidebar) LightService.reconcile(this)
+    }
+
+    private fun resetEdgeOffset() {
+        changeEdgeOffset(DEFAULT_EDGE_OFFSET_Y)
     }
 
     @Composable
@@ -142,6 +154,7 @@ class MainActivity : ComponentActivity() {
         val page = Destination.valueOf(history.last())
         val activeUntil by LightService.deadline.collectAsState()
         val totalMs by LightService.totalDurationMs.collectAsState()
+        val activeReference by ReferenceStore.activeBitmap.collectAsState()
 
         val back: () -> Unit = {
             motion = NavMotion.Pop
@@ -212,28 +225,35 @@ class MainActivity : ComponentActivity() {
                         Destination.Tools -> ToolsHome(
                             enabled = sidebar,
                             left = left,
+                            edgeOffset = edgeOffset,
                             deadline = activeUntil,
                             totalMs = totalMs,
                             defaultTime = defaultTime,
+                            hasReference = activeReference != null,
                             onToggleSidebar = ::changeSidebar,
                             onChangeLeft = ::changeLeft,
                             onQuickStart = { sec -> LightService.start(this@MainActivity, sec) },
                             onQuickExtend = { delta -> LightService.extend(this@MainActivity, delta) },
                             onQuickStop = { LightService.stop(this@MainActivity) },
+                            onPickReference = { ReferenceCropActivity.openPicker(this@MainActivity) },
+                            onCloseReference = { LightService.closeReference(this@MainActivity) },
                             open = navigate
                         )
                         Destination.Timer -> TimerDetail(activeUntil, totalMs)
-                        Destination.Layout -> LayoutDetail()
+                        Destination.Reference -> ReferenceDetail(activeReference)
+                        Destination.Layout -> LayoutDetail(activeReference != null)
                         Destination.Settings -> {
                             Column(Modifier.fillMaxWidth().tile(18).border(1.dp, Color(0xFFECEAF3), RoundedCornerShape(18.dp))) {
-                                ItemRow("侧边栏", "启用、左右停靠与边缘高度", R.drawable.design_tools, Lavender) { navigate(Destination.Layout) }
+                                ItemRow("侧边栏", "启用、左右停靠与边缘高度（默认 65%）", R.drawable.design_tools, Lavender) { navigate(Destination.Layout) }
                                 HorizontalDivider(color = Line)
                                 ItemRow("屏幕常亮", "选时常亮与默认时长（当前 ${formatDurationCompact(defaultTime)}）", R.drawable.design_sun, WarmTint) { navigate(Destination.Timer) }
+                                HorizontalDivider(color = Line)
+                                ItemRow("悬浮参考图", if (activeReference != null) "当前已有贴图运行中" else "从相册分享或选图框选贴屏", R.drawable.ic_crop, Color(0xFFECE7F9)) { navigate(Destination.Reference) }
                             }
                             if (!canNotify && Build.VERSION.SDK_INT >= 33) {
                                 SectionTitle("通知", top = 18)
                                 Column(Modifier.fillMaxWidth().tile(16).border(1.dp, Color(0xFFECEAF3), RoundedCornerShape(16.dp))) {
-                                    ItemRow("允许显示计时通知", "便于在通知栏直接延长时间或提前结束", R.drawable.design_sun, PurpleSoft) {
+                                    ItemRow("允许显示计时通知", "便于在通知栏直接延长时间或关闭贴图", R.drawable.design_sun, PurpleSoft) {
                                         notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     }
                                 }
@@ -257,20 +277,25 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun LayoutDetail() {
+    private fun LayoutDetail(hasReference: Boolean) {
+        val view = LocalView.current
         val activeUntil by LightService.deadline.collectAsState()
-        val anchorPercent = ((0.5f + edgeOffset) * 100f).roundToInt()
+        val percentFloat = ((0.5f + edgeOffset) * 100f).coerceIn(20f, 85f)
+        val anchorPercent = percentFloat.roundToInt()
         val customizedOffset = abs(edgeOffset - DEFAULT_EDGE_OFFSET_Y) > 0.008f
+        var lastHapticBucket by remember { mutableIntStateOf(anchorPercent / 5) }
 
         PreviewCard(
             enabled = sidebar,
             left = left,
+            edgeOffset = edgeOffset,
             active = activeUntil > 0L,
+            hasReference = hasReference,
             onToggleSidebar = ::changeSidebar,
             onChangeLeft = ::changeLeft
         )
         Spacer(Modifier.height(10.dp))
-        Copy("点按边缘细条或向屏幕内轻滑即可展开；长按细条可沿屏幕边缘上下拖动位置。", 12, 18, Secondary)
+        Copy("点按边缘细条或向内轻滑展开；置顶后的面板与收窄胶囊均支持按住自由拖动位置。", 12, 18, Secondary)
         SectionTitle("布局控制", top = 16)
         Column(
             Modifier
@@ -321,27 +346,199 @@ class MainActivity : ComponentActivity() {
                 )
             }
             HorizontalDivider(color = Line)
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 58.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 10.dp)
             ) {
-                Column(Modifier.weight(1f)) {
-                    Copy("纵向停靠高度", 15, 20, weight = FontWeight.Medium)
-                    Spacer(Modifier.height(2.dp))
-                    Copy("当前位于屏幕高度 $anchorPercent% 处", 12, 16, Secondary)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Copy("纵向停靠高度", 15, 20, weight = FontWeight.Medium)
+                        Spacer(Modifier.height(2.dp))
+                        Copy("屏幕高度 $anchorPercent% 处（也可长按边缘细条拖动）", 12, 16, Secondary)
+                    }
+                    if (customizedOffset) {
+                        Box(
+                            Modifier
+                                .tile(9, PurpleSoft)
+                                .tactileClickable(scaleDown = 0.93f, haptic = HapticKind.Tick, onClick = ::resetEdgeOffset)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Copy("恢复 65%", 12, 15, Purple, FontWeight.SemiBold)
+                        }
+                    } else {
+                        Box(Modifier.tile(8, PageColor).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                            Copy("默认 65%", 11, 14, Secondary, FontWeight.Medium, tabular = true)
+                        }
+                    }
                 }
-                if (customizedOffset) {
+                Slider(
+                    value = percentFloat,
+                    onValueChange = { newPercent ->
+                        val bucket = newPercent.roundToInt() / 5
+                        if (bucket != lastHapticBucket) {
+                            lastHapticBucket = bucket
+                            Haptics.tick(view, throttleMs = 25L)
+                        }
+                        changeEdgeOffset(newPercent / 100f - 0.5f)
+                    },
+                    valueRange = 20f..85f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Purple,
+                        activeTrackColor = Purple,
+                        inactiveTrackColor = Color(0xFFE7E2F3)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun ReferenceDetail(activeBitmap: Bitmap?) {
+        val hasSource = ReferenceStore.sourceBitmap != null
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .tile(20)
+                .border(1.dp, Color(0xFFECEAF3), RoundedCornerShape(20.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(34.dp).tile(10, Color(0xFFECE7F9)), contentAlignment = Alignment.Center) {
+                    Glyph(R.drawable.ic_crop, Modifier.size(19.dp))
+                }
+                Spacer(Modifier.width(9.dp))
+                Copy(
+                    text = if (activeBitmap != null) "当前悬浮贴图" else "框选悬浮参考图",
+                    size = 16,
+                    line = 21,
+                    weight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    Modifier
+                        .tile(8, if (activeBitmap != null) Color(0xFFDDF0E8) else PurpleSoft)
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Copy(
+                        text = if (activeBitmap != null) "屏幕悬浮中" else "支持分享菜单",
+                        size = 11,
+                        line = 14,
+                        color = if (activeBitmap != null) Emerald else Purple,
+                        weight = FontWeight.SemiBold
+                    )
+                }
+            }
+
+            if (activeBitmap != null) {
+                val previewImg = remember(activeBitmap) { activeBitmap.asImageBitmap() }
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 96.dp, max = 180.dp)
+                        .tile(14, PageColor)
+                        .border(1.dp, Line, RoundedCornerShape(14.dp))
+                        .padding(10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        bitmap = previewImg,
+                        contentDescription = "当前悬浮参考图预览",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                    )
+                }
+
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(
                         Modifier
-                            .tile(9, PurpleSoft)
-                            .tactileClickable(scaleDown = 0.93f, haptic = HapticKind.Tick, onClick = ::resetEdgeOffset)
-                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                            .weight(1f)
+                            .height(42.dp)
+                            .tile(12, Purple)
+                            .tactileClickable(
+                                scaleDown = 0.96f,
+                                highlightColor = Color.White,
+                                highlightAlpha = 0.08f,
+                                haptic = HapticKind.Confirm
+                            ) { ReferenceCropActivity.openPicker(this@MainActivity) },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Copy("恢复默认", 12, 16, Purple, FontWeight.Medium)
+                        Copy("换一张图", 14, 18, Color.White, FontWeight.SemiBold)
                     }
-                } else {
-                    Copy("默认", 12, 16, Secondary)
+                    if (hasSource) {
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .tile(12, PurpleSoft)
+                                .tactileClickable(scaleDown = 0.96f, haptic = HapticKind.Tap) {
+                                    ReferenceCropActivity.openRecrop(this@MainActivity)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Copy("重裁选区", 14, 18, Purple, FontWeight.SemiBold)
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .tile(12, Color(0xFF3E3159))
+                            .tactileClickable(
+                                scaleDown = 0.96f,
+                                highlightColor = Color.White,
+                                highlightAlpha = 0.08f,
+                                haptic = HapticKind.Stop
+                            ) { LightService.closeReference(this@MainActivity) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Copy("关闭贴图", 14, 18, Color.White, FontWeight.SemiBold)
+                    }
                 }
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .tile(13, Purple)
+                        .tactileClickable(
+                            scaleDown = 0.97f,
+                            highlightColor = Color.White,
+                            highlightAlpha = 0.08f,
+                            haptic = HapticKind.Confirm
+                        ) { ReferenceCropActivity.openPicker(this@MainActivity) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Copy("选取图片并框选", 15, 20, Color.White, FontWeight.SemiBold)
+                }
+                if (hasSource) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                            .tile(11, PurpleSoft)
+                            .tactileClickable(scaleDown = 0.96f, haptic = HapticKind.Tap) {
+                                ReferenceCropActivity.openRecrop(this@MainActivity)
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Copy("重新框选上一张图片", 13, 17, Purple, FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .tile(12, PageColor)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Copy(REFERENCE_HELP, 12, 18, Secondary, modifier = Modifier.fillMaxWidth())
             }
         }
     }
@@ -374,7 +571,6 @@ class MainActivity : ComponentActivity() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Compact header with contextual status / inline Set-Default pill (prevents bottom layout jump)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(34.dp).tile(10, WarmTint), contentAlignment = Alignment.Center) {
                     Glyph(R.drawable.design_sun)
@@ -463,7 +659,6 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        // High-efficiency 6-preset single row for 1-tap selection
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)

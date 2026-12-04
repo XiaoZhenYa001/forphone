@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 三合</title>
+  <defs>
+    <path id="unit" d="M121 53Q128 49 135 53L163 69Q169 73 166 81L153 108Q151 113 146 110L128 100L110 110Q105 113 103 108L90 81Q87 73 93 69Z"/>
+  </defs>
+  <rect width="256" height="256" fill="#261A43"/>
+  <use href="#unit" fill="#F7E7FD"/>
+  <use href="#unit" transform="rotate(120 128 128)" fill="#CBA7F4"/>
+  <use href="#unit" transform="rotate(240 128 128)" fill="#A983DE"/>
+</svg>

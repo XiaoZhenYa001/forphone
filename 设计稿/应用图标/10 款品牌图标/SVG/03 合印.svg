@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 合印</title>
+  <rect width="256" height="256" fill="#D8EFE8"/>
+  <path d="M65 67Q65 56 76 56H136C174 56 195 77 195 108C195 140 174 160 139 160H119V179Q119 188 111 191L79 203Q65 207 65 194ZM87 85V150H108V124H140V108H108V101H164V85Z" fill="#164F4C" fill-rule="evenodd"/>
+  <path d="M136 56C174 56 195 77 195 108C195 129 186 145 169 153C178 141 181 128 181 112C181 83 164 65 136 56Z" fill="#247069"/>
+</svg>

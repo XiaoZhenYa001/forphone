@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 构字 · 挑横</title>
+  <rect width="256" height="256" fill="#27204D"/>
+  <rect x="55" y="57" width="42" height="142" rx="15" fill="#EEE6FF"/>
+  <path d="M108 77C108 70 111 66 118 65L181 52C191 50 197 54 199 63L201 74C203 83 198 89 189 91L123 105C114 107 108 103 108 94Z" fill="#EEE6FF"/>
+  <path d="M108 128C108 119 111 116 119 114L164 104C174 102 180 106 182 115L184 125C186 134 181 139 173 141L122 152C113 154 108 149 108 141Z" fill="#AD93FA"/>
+</svg>

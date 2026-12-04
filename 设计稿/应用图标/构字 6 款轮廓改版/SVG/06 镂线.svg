@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 构字 · 镂线</title>
+  <rect width="256" height="256" fill="#27204D"/>
+  <path d="M68 64H182C191 64 197 70 197 78V87C197 95 191 101 183 101H103V120H163C172 120 178 126 178 134V142C178 150 172 156 164 156H103V183C103 192 97 198 89 198H78C70 198 64 192 64 184V73C64 67 66 64 68 64Z" fill="none" stroke="#EEE6FF" stroke-width="14" stroke-linejoin="round"/>
+  <path d="M83 174V85C83 83 85 81 87 81H166" fill="none" stroke="#AD93FA" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

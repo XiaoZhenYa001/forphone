@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 构字 · 斜刻</title>
+  <rect width="256" height="256" fill="#102D33"/>
+  <g transform="matrix(1 0 -0.14 1 16.9 0)">
+    <rect x="57" y="57" width="43" height="142" rx="13" fill="#DEF1D6"/>
+    <rect x="112" y="57" width="87" height="42" rx="13" fill="#DEF1D6"/>
+    <rect x="112" y="111" width="65" height="41" rx="13" fill="#54C8AF"/>
+  </g>
+</svg>

@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>ForPhone · 构字 · 紫缎</title>
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#3A2663"/>
+      <stop offset="1" stop-color="#1A1334"/>
+    </linearGradient>
+    <linearGradient id="stem" x1="57" y1="57" x2="106" y2="176" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F8EEFF"/>
+      <stop offset="0.75" stop-color="#C3AFEC"/>
+      <stop offset="1" stop-color="#9A7CD3"/>
+    </linearGradient>
+    <linearGradient id="upper" x1="135" y1="57" x2="147" y2="99" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FBEEFF"/>
+      <stop offset="1" stop-color="#C5ADEC"/>
+    </linearGradient>
+    <linearGradient id="lower" x1="127" y1="111" x2="137" y2="151" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#D6A8FF"/>
+      <stop offset="1" stop-color="#9C66D4"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#ground)"/>
+  <rect x="57" y="57" width="43" height="142" rx="16" fill="url(#stem)"/>
+  <rect x="111" y="57" width="88" height="42" rx="16" fill="url(#upper)"/>
+  <rect x="111" y="111" width="68" height="40" rx="16" fill="url(#lower)"/>
+  <path d="M63 174V74Q63 63 74 63H85M120 73Q120 63 130 63H181M121 125Q121 117 130 117H159" fill="none" stroke="#FFFFFF" stroke-opacity=".34" stroke-width="2" stroke-linecap="round"/>
+</svg>

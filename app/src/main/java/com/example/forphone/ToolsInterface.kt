@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -48,12 +49,18 @@ internal val Emerald = Color(0xFF237A5B)
 internal val WarmTint = Color(0xFFFFF0D8)
 
 internal enum class Destination(val title: String) {
-    Tools("我的工具"), Devices("设备"), Extensions("扩展"), Timer("屏幕常亮"), Layout("侧边栏"), Settings("设置")
+    Tools("我的工具"),
+    Devices("设备"),
+    Extensions("扩展"),
+    Timer("屏幕常亮"),
+    Reference("悬浮参考图"),
+    Layout("侧边栏"),
+    Settings("设置")
 }
 
 internal val PrimaryTabs = listOf(Destination.Tools, Destination.Devices, Destination.Extensions)
 
-internal enum class EdgeAction { KeepAwake }
+internal enum class EdgeAction { KeepAwake, ReferenceImage }
 internal data class ToolItem(
     val name: String,
     val detail: String,
@@ -65,6 +72,7 @@ internal data class ToolItem(
 
 private val quickTools = listOf(
     ToolItem("屏幕常亮", "按需设定亮屏时长", R.drawable.design_sun, WarmTint, Destination.Timer, EdgeAction.KeepAwake),
+    ToolItem("悬浮参考图", "框选截图局部贴在屏幕上", R.drawable.ic_crop, Color(0xFFECE7F9), Destination.Reference, EdgeAction.ReferenceImage),
     ToolItem("跨设备发送", "暂未开放", R.drawable.design_send, Color(0xFFE7EFFC), null)
 )
 internal val sidebarTools = quickTools.filter { it.edge != null }
@@ -96,8 +104,14 @@ internal fun Copy(
 }
 
 @Composable
-internal fun Glyph(id: Int, modifier: Modifier = Modifier) {
-    Image(painterResource(id), null, modifier, contentScale = ContentScale.Fit)
+internal fun Glyph(id: Int, modifier: Modifier = Modifier, tint: Color? = null) {
+    Image(
+        painter = painterResource(id),
+        contentDescription = null,
+        modifier = modifier,
+        contentScale = ContentScale.Fit,
+        colorFilter = tint?.let { ColorFilter.tint(it) }
+    )
 }
 
 internal fun Modifier.tile(radius: Int, color: Color = Color.White) =
@@ -124,10 +138,6 @@ internal fun rememberRemainingMs(deadline: Long): Long {
     return leftMs
 }
 
-/**
- * Shell frame keeping the floating bottom navigation anchored across tab switches,
- * while reclaiming vertical space on detail subpages via a compact single-row header.
- */
 @Composable
 internal fun AppShell(
     page: Destination,
@@ -251,7 +261,7 @@ internal fun PageScrollColumn(
                     Column {
                         Copy(page.title, 28, 36, weight = FontWeight.Bold)
                         Spacer(Modifier.height(2.dp))
-                        Copy("快捷操作与常亮控制", 12, 16, Secondary)
+                        Copy("贴边快捷操作、常亮与悬浮参考图", 12, 16, Secondary)
                     }
                     Box(
                         Modifier
@@ -272,7 +282,6 @@ internal fun PageScrollColumn(
                 Spacer(Modifier.height(14.dp))
             }
             else -> {
-                // Single-row compact subpage header saves ~75dp vertical height
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 42.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -362,14 +371,18 @@ internal fun SegmentedToggle(
 internal fun ToolsHome(
     enabled: Boolean,
     left: Boolean,
+    edgeOffset: Float,
     deadline: Long,
     totalMs: Long,
     defaultTime: Int,
+    hasReference: Boolean,
     onToggleSidebar: (Boolean) -> Unit,
     onChangeLeft: (Boolean) -> Unit,
     onQuickStart: (Int) -> Unit,
     onQuickExtend: (Int) -> Unit,
     onQuickStop: () -> Unit,
+    onPickReference: () -> Unit,
+    onCloseReference: () -> Unit,
     open: (Destination) -> Unit
 ) {
     val remainingMs = rememberRemainingMs(deadline)
@@ -380,7 +393,9 @@ internal fun ToolsHome(
     PreviewCard(
         enabled = enabled,
         left = left,
+        edgeOffset = edgeOffset,
         active = active,
+        hasReference = hasReference,
         onToggleSidebar = onToggleSidebar,
         onChangeLeft = onChangeLeft,
         onClick = { open(Destination.Layout) }
@@ -392,8 +407,8 @@ internal fun ToolsHome(
             if (index > 0) {
                 Box(Modifier.fillMaxWidth().padding(start = 60.dp, end = 16.dp).height(1.dp).background(Line))
             }
-            if (tool.page == Destination.Timer) {
-                KeepAwakeToolRow(
+            when (tool.page) {
+                Destination.Timer -> KeepAwakeToolRow(
                     tool = tool,
                     active = active,
                     remainingSeconds = remainingSeconds,
@@ -404,8 +419,14 @@ internal fun ToolsHome(
                     onQuickExtend = { onQuickExtend(300) },
                     onQuickStop = onQuickStop
                 )
-            } else {
-                ItemRow(
+                Destination.Reference -> ReferenceToolRow(
+                    tool = tool,
+                    hasReference = hasReference,
+                    onOpen = { open(Destination.Reference) },
+                    onPick = onPickReference,
+                    onClose = onCloseReference
+                )
+                else -> ItemRow(
                     title = tool.name,
                     subtitle = tool.detail,
                     icon = tool.icon,
@@ -515,6 +536,84 @@ private fun KeepAwakeToolRow(
 }
 
 @Composable
+private fun ReferenceToolRow(
+    tool: ToolItem,
+    hasReference: Boolean,
+    onOpen: () -> Unit,
+    onPick: () -> Unit,
+    onClose: () -> Unit
+) {
+    val rowBg by animateColorAsState(
+        targetValue = if (hasReference) Color(0xFFFAF8FF) else Color.White,
+        animationSpec = tween(220),
+        label = "refRowBg"
+    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .tactileClickable(scaleDown = 0.98f, haptic = HapticKind.Tap, onClick = onOpen)
+            .heightIn(min = 66.dp)
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(40.dp).tile(13, if (hasReference) Color(0xFFE3DAF7) else tool.tint),
+            contentAlignment = Alignment.Center
+        ) {
+            Glyph(tool.icon, Modifier.size(21.dp))
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Copy(tool.name, 15, 20, Ink, FontWeight.SemiBold)
+                if (hasReference) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.tile(6, Color(0xFFDDF0E8)).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                        Copy("已贴出", 10, 13, Emerald, FontWeight.SemiBold)
+                    }
+                }
+            }
+            Spacer(Modifier.height(3.dp))
+            Copy(
+                text = if (hasReference) "单指拖动、双指缩放 · 点按管理" else "支持相册/截图分享到 ForPhone",
+                size = 12,
+                line = 16,
+                color = Secondary
+            )
+        }
+        if (hasReference) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .tile(9, PurpleSoft)
+                        .tactileClickable(scaleDown = 0.92f, haptic = HapticKind.Tap, onClick = onPick)
+                        .padding(horizontal = 9.dp, vertical = 7.dp)
+                ) {
+                    Copy("换图", 12, 15, Purple, FontWeight.Medium)
+                }
+                Box(
+                    Modifier
+                        .tile(9, Color(0xFF3E3159))
+                        .tactileClickable(scaleDown = 0.92f, highlightColor = Color.White, haptic = HapticKind.Stop, onClick = onClose)
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Copy("关闭", 12, 15, Color.White, FontWeight.Medium)
+                }
+            }
+        } else {
+            Box(
+                Modifier
+                    .tile(10, PurpleSoft)
+                    .tactileClickable(scaleDown = 0.93f, haptic = HapticKind.Confirm, onClick = onPick)
+                    .padding(horizontal = 11.dp, vertical = 7.dp)
+            ) {
+                Copy("选图贴屏", 12, 16, Purple, FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
 internal fun SectionTitle(title: String, top: Int = 18) {
     Spacer(Modifier.height(top.dp))
     Copy(title, 13, 17, Secondary, FontWeight.SemiBold, modifier = Modifier.padding(start = 2.dp))
@@ -541,7 +640,9 @@ internal fun ItemRow(
             .padding(start = 12.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(38.dp).tile(12, tint), contentAlignment = Alignment.Center) { Glyph(icon) }
+        Box(Modifier.size(38.dp).tile(12, tint), contentAlignment = Alignment.Center) {
+            Glyph(icon, Modifier.size(21.dp))
+        }
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Copy(title, 15, 20, if (onClick == null) Secondary else Ink, FontWeight.Medium)
             Spacer(Modifier.height(3.dp))
@@ -555,7 +656,9 @@ internal fun ItemRow(
 internal fun PreviewCard(
     enabled: Boolean,
     left: Boolean,
+    edgeOffset: Float = DEFAULT_EDGE_OFFSET_Y,
     active: Boolean = false,
+    hasReference: Boolean = false,
     onToggleSidebar: ((Boolean) -> Unit)? = null,
     onChangeLeft: ((Boolean) -> Unit)? = null,
     onClick: (() -> Unit)? = null
@@ -652,13 +755,36 @@ internal fun PreviewCard(
             }
         }
         Box(Modifier.padding(top = 14.dp, end = 2.dp).size(116.dp, 118.dp)) {
-            MiniPhone(enabled = enabled, left = left, active = active)
+            MiniPhone(
+                enabled = enabled,
+                left = left,
+                edgeOffset = edgeOffset,
+                activeTimer = active,
+                hasReference = hasReference
+            )
         }
     }
 }
 
 @Composable
-private fun MiniPhone(enabled: Boolean, left: Boolean, active: Boolean) {
+private fun MiniPhone(
+    enabled: Boolean,
+    left: Boolean,
+    edgeOffset: Float,
+    activeTimer: Boolean,
+    hasReference: Boolean
+) {
+    val normalizedHeight = ((edgeOffset - MIN_EDGE_OFFSET_Y) / (MAX_EDGE_OFFSET_Y - MIN_EDGE_OFFSET_Y)).coerceIn(0f, 1f)
+    val railY by animateDpAsState(
+        targetValue = (14f + normalizedHeight * 32f).dp,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 440f),
+        label = "miniRailY"
+    )
+    val handleY by animateDpAsState(
+        targetValue = (30f + normalizedHeight * 34f).dp,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 440f),
+        label = "miniHandleY"
+    )
     val railX by animateDpAsState(
         targetValue = if (left) 6.dp else 77.dp,
         animationSpec = spring(dampingRatio = 0.76f, stiffness = 430f),
@@ -679,6 +805,8 @@ private fun MiniPhone(enabled: Boolean, left: Boolean, active: Boolean) {
         animationSpec = spring(dampingRatio = 0.75f, stiffness = 460f),
         label = "miniRailScale"
     )
+    val anyActive = activeTimer || hasReference
+
     Box(
         Modifier
             .fillMaxSize()
@@ -715,7 +843,7 @@ private fun MiniPhone(enabled: Boolean, left: Boolean, active: Boolean) {
         }
         Column(
             Modifier
-                .offset(railX, 27.dp)
+                .offset(railX, railY)
                 .graphicsLayer {
                     alpha = railAlpha
                     scaleX = railScale
@@ -723,31 +851,38 @@ private fun MiniPhone(enabled: Boolean, left: Boolean, active: Boolean) {
                 }
                 .size(33.dp, 65.dp)
                 .tile(12, Color.White),
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Spacer(Modifier.height(6.dp))
             Box(
                 Modifier
                     .size(23.dp)
-                    .tile(7, if (active) PurpleSoft else Color.Transparent),
+                    .tile(7, if (activeTimer) PurpleSoft else Color.Transparent),
                 contentAlignment = Alignment.Center
             ) {
                 Glyph(R.drawable.design_mini_sun)
             }
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(4.dp))
             Box(Modifier.size(17.dp, 1.dp).background(Line))
-            Spacer(Modifier.height(8.dp))
-            Glyph(R.drawable.design_mini_send, Modifier.alpha(.45f))
+            Spacer(Modifier.height(4.dp))
+            Box(
+                Modifier
+                    .size(23.dp)
+                    .tile(7, if (hasReference) PurpleSoft else Color.Transparent),
+                contentAlignment = Alignment.Center
+            ) {
+                Glyph(R.drawable.ic_crop, Modifier.size(13.dp))
+            }
         }
         Box(
             Modifier
-                .offset(handleX, 44.dp)
+                .offset(handleX, handleY)
                 .alpha(railAlpha)
                 .size(4.dp, 30.dp)
-                .tile(2, if (active) Purple else Color(0xFF7864BC)),
+                .tile(2, if (anyActive) Purple else Color(0xFF7864BC)),
             contentAlignment = Alignment.TopCenter
         ) {
-            if (active) {
+            if (anyActive) {
                 Box(Modifier.padding(top = 4.dp).size(2.dp).clip(CircleShape).background(Color.White))
             }
         }

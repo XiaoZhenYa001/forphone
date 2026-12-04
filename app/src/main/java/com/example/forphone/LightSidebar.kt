@@ -2,7 +2,9 @@ package com.example.forphone
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -26,13 +28,24 @@ import android.widget.TextView
 import androidx.core.animation.doOnEnd
 import androidx.core.view.doOnPreDraw
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
+/**
+ * Edge-anchored quick sidebar and pinned floating tool panels.
+ *
+ * Universal Pinned / Capsule Interaction Rule:
+ * Any sidebar tool panel in pinned state ([pinned] == true), as well as any compact capsule mode
+ * ([Page.MINI]), supports free 2D single-finger dragging anywhere within safe screen bounds,
+ * preserves floating coordinates across expanded <-> capsule transitions, and glides back to the
+ * docked screen edge when unpinned or returning to [Page.TOOLS].
+ */
 internal class LightSidebar(
     context: Context,
     private val onStart: (Int) -> Unit,
     private val onExtend: (Int) -> Unit,
-    private val onStop: () -> Unit
+    private val onStop: () -> Unit,
+    private val onCloseReference: () -> Unit
 ) {
     private val ctx = ContextThemeWrapper(context, android.R.style.Theme_Material_Light_NoActionBar)
     private val wm = ctx.getSystemService(WindowManager::class.java)
@@ -42,11 +55,17 @@ internal class LightSidebar(
     private val accent = 0xFF5843A4.toInt()
 
     private var root = EdgeFrame(ctx)
+    private var activeBounds: WindowManager.LayoutParams? = null
     private var outgoing: EdgeFrame? = null
     private var openness = 0f
     private var openingMotion: ValueAnimator? = null
+    private var dockReturnMotion: ValueAnimator? = null
+
     private var pinned = false
     private var offsetYFraction = DEFAULT_EDGE_OFFSET_Y
+    private var floatingMoved = false
+    private var floatingInwardX = 0
+    private var floatingCenterY = 0
 
     private val handle = EdgeHandle(
         ctx = ctx,
@@ -64,7 +83,7 @@ internal class LightSidebar(
             WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
             WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
         PixelFormat.TRANSLUCENT
-    ).apply { title = "ForPhone 屏幕常亮侧栏" }
+    ).apply { title = "ForPhone 侧栏面板" }
 
     private val handleParams = WindowManager.LayoutParams(
         ctx.dp(27), ctx.dp(96),
@@ -73,11 +92,12 @@ internal class LightSidebar(
         PixelFormat.TRANSLUCENT
     ).apply { title = "ForPhone 侧栏把手" }
 
-    private enum class Page { GRIP, TOOLS, TIMER, MINI, DEFAULT, RECEIPT }
+    private enum class Page { GRIP, TOOLS, TIMER, MINI, DEFAULT, REFERENCE, RECEIPT }
     private var page = Page.GRIP
     private var dockOnLeft = false
     private var until = 0L
     private var sessionTotalMs = 0L
+    private var hasReference = false
     private var settings = false
     private var progress = 0f
     private var direction = 1f
@@ -113,68 +133,140 @@ internal class LightSidebar(
     private fun widthOf(p: Page) = when (p) {
         Page.GRIP -> 0
         Page.TOOLS -> 54
-        Page.TIMER, Page.DEFAULT -> 174
-        Page.MINI -> 128
+        Page.TIMER, Page.DEFAULT, Page.REFERENCE -> 174
+        Page.MINI -> 150
         Page.RECEIPT -> 114
     }
 
     private val sideGravity get() = if (dockOnLeft) Gravity.LEFT else Gravity.RIGHT
 
-    private fun computeYOffsetPx(fraction: Float): Int =
-        (ctx.resources.displayMetrics.heightPixels * fraction.coerceIn(-0.32f, 0.32f)).roundToInt()
+    private fun computeHomeYOffsetPx(fraction: Float = offsetYFraction): Int =
+        (ctx.resources.displayMetrics.heightPixels * fraction.coerceIn(MIN_EDGE_OFFSET_Y, MAX_EDGE_OFFSET_Y)).roundToInt()
+
+    private fun clampFloatingCoords(inwardX: Int, centerY: Int, winW: Int, winH: Int): Pair<Int, Int> {
+        val dm = ctx.resources.displayMetrics
+        val maxInwardX = (dm.widthPixels - winW).coerceAtLeast(0)
+        val maxAbsY = ((dm.heightPixels - winH) / 2 - ctx.dp(20)).coerceAtLeast(0)
+        return inwardX.coerceIn(0, maxInwardX) to centerY.coerceIn(-maxAbsY, maxAbsY)
+    }
+
+    private fun applyFloatingPosition(inwardX: Int, centerY: Int) {
+        val bounds = activeBounds ?: return
+        val w = bounds.width.takeIf { it > 0 } ?: (ctx.dp(widthOf(page)) + ctx.dp(14))
+        val h = bounds.height.takeIf { it > 0 } ?: root.height.coerceAtLeast(ctx.dp(48))
+        val (cx, cy) = clampFloatingCoords(inwardX, centerY, w, h)
+        floatingInwardX = cx
+        floatingCenterY = cy
+        bounds.x = cx
+        bounds.y = cy
+        if (root.isAttachedToWindow) {
+            wm.updateViewLayout(root, bounds)
+        }
+    }
+
+    private fun animateBackToHomeDock() {
+        dockReturnMotion?.cancel()
+        if (!floatingMoved) return
+        val targetX = 0
+        val targetY = computeHomeYOffsetPx()
+        if (!ValueAnimator.areAnimatorsEnabled() || !root.isAttachedToWindow) {
+            floatingMoved = false
+            applyFloatingPosition(targetX, targetY)
+            return
+        }
+        val fromX = floatingInwardX
+        val fromY = floatingCenterY
+        dockReturnMotion = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 205
+            interpolator = glide
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                val curX = (fromX + (targetX - fromX) * f).roundToInt()
+                val curY = (fromY + (targetY - fromY) * f).roundToInt()
+                applyFloatingPosition(curX, curY)
+            }
+            doOnEnd {
+                floatingMoved = false
+                dockReturnMotion = null
+            }
+            start()
+        }
+    }
+
+    private fun resetFloatingToHome() {
+        dockReturnMotion?.cancel()
+        dockReturnMotion = null
+        floatingMoved = false
+        floatingInwardX = 0
+        floatingCenterY = computeHomeYOffsetPx()
+    }
 
     private fun moveVerticalBy(dyPx: Float) {
         val screenH = ctx.resources.displayMetrics.heightPixels.coerceAtLeast(1)
-        offsetYFraction = (offsetYFraction + dyPx / screenH).coerceIn(-0.32f, 0.32f)
-        val yPx = computeYOffsetPx(offsetYFraction)
+        offsetYFraction = (offsetYFraction + dyPx / screenH).coerceIn(MIN_EDGE_OFFSET_Y, MAX_EDGE_OFFSET_Y)
+        val yPx = computeHomeYOffsetPx(offsetYFraction)
         params.y = yPx
         handleParams.y = yPx
         if (handle.isAttachedToWindow) wm.updateViewLayout(handle, handleParams)
     }
 
-    fun sync(leftEdge: Boolean, offsetYFraction: Float, deadline: Long, totalMs: Long) {
+    fun sync(
+        leftEdge: Boolean,
+        offsetYFraction: Float,
+        deadline: Long,
+        totalMs: Long,
+        hasReference: Boolean
+    ) {
         val previousEnd = until
+        val previousRef = this.hasReference
         val movedSide = leftEdge != dockOnLeft
         val movedY = abs(offsetYFraction - this.offsetYFraction) > 0.002f
         dockOnLeft = leftEdge
-        this.offsetYFraction = offsetYFraction.coerceIn(-0.32f, 0.32f)
+        this.offsetYFraction = offsetYFraction.coerceIn(MIN_EDGE_OFFSET_Y, MAX_EDGE_OFFSET_Y)
         until = deadline
         sessionTotalMs = totalMs
+        this.hasReference = hasReference
 
         params.gravity = Gravity.CENTER_VERTICAL or sideGravity
-        params.y = computeYOffsetPx(this.offsetYFraction)
+        params.y = computeHomeYOffsetPx(this.offsetYFraction)
         handleParams.gravity = params.gravity
         handleParams.y = params.y
         handle.dockLeft = dockOnLeft
-        handle.active = deadline > 0L
+        handle.active = deadline > 0L || hasReference
         handle.invalidate()
 
         if (!handle.isAttachedToWindow) wm.addView(handle, handleParams)
         else if (movedSide || movedY) wm.updateViewLayout(handle, handleParams)
 
-        if (movedSide && page != Page.GRIP) finishClosed()
-        else if (movedY && root.isAttachedToWindow) {
-            val w = ctx.dp(widthOf(page)) + ctx.dp(14)
-            val h = root.height.takeIf { it > 0 } ?: -2
-            wm.updateViewLayout(root, WindowManager.LayoutParams().apply {
-                copyFrom(params); width = w; height = h
-            })
+        if (movedSide && page != Page.GRIP) {
+            finishClosed()
+            return
+        } else if (movedY && !floatingMoved && root.isAttachedToWindow) {
+            activeBounds?.let { b ->
+                b.y = params.y
+                floatingCenterY = params.y
+                wm.updateViewLayout(root, b)
+            }
         }
 
         if (page == Page.GRIP) return
-        if (previousEnd == deadline) {
+
+        val refChanged = previousRef != hasReference
+        val timerChanged = previousEnd != deadline
+        if (!timerChanged && !refChanged) {
             if (deadline > 0L && (page == Page.TIMER || page == Page.MINI)) scheduleLiveTick()
             return
         }
+
         if ((page == Page.TIMER || page == Page.MINI) && previousEnd > 0L && deadline == 0L && openTarget) {
             Haptics.tap(handle)
             show(Page.RECEIPT)
             root.postDelayed(dismissReceipt, 1400)
-        } else if (page == Page.TIMER || page == Page.MINI || page == Page.TOOLS) {
-            if (openTarget) {
-                val targetPage = if (page == Page.MINI && deadline > 0L) Page.MINI else if (page == Page.MINI) Page.TIMER else page
-                show(targetPage, animate = previousEnd == 0L || deadline == 0L)
-            }
+        } else if (page == Page.REFERENCE && !hasReference && openTarget) {
+            show(Page.TOOLS)
+        } else if (openTarget && page in listOf(Page.TIMER, Page.MINI, Page.TOOLS, Page.REFERENCE)) {
+            val targetPage = if (page == Page.MINI && deadline > 0L) Page.MINI else if (page == Page.MINI) Page.TIMER else page
+            show(targetPage, animate = timerChanged && (previousEnd == 0L || deadline == 0L))
         }
     }
 
@@ -204,18 +296,22 @@ internal class LightSidebar(
     private fun finishClosed() {
         removeOutgoing()
         cancelOpening()
+        dockReturnMotion?.cancel()
+        dockReturnMotion = null
         motion?.cancel()
         root.removeCallbacks(dismissReceipt)
         root.removeCallbacks(liveSecondTick)
         surface?.animate()?.cancel()
         root.removeAllViews()
         if (root.isAttachedToWindow) wm.removeViewImmediate(root)
+        activeBounds = null
         page = Page.GRIP
         surface = null
         miniTimeView = null
         progressTrack = null
         progressFill = null
         pinned = false
+        resetFloatingToHome()
         settings = false
         railScroll = null
         openTarget = false
@@ -224,8 +320,7 @@ internal class LightSidebar(
 
     private fun prepareOpen() {
         if (page == Page.GRIP) {
-            // If Keep-Awake is already running, opening directly to TOOLS remains consistent,
-            // with active highlight on the Sun row for 1-tap access.
+            resetFloatingToHome()
             show(Page.TOOLS, false)
         }
     }
@@ -270,22 +365,45 @@ internal class LightSidebar(
         root.alpha = openness
         surface?.apply {
             val fullW = ctx.dp(widthOf(page)).toFloat()
-            pivotX = if (dockOnLeft) 0f else fullW
-            pivotY = height / 2f
-            translationX = (if (dockOnLeft) -1f else 1f) * fullW * (1f - openness) * 0.85f
+            if (floatingMoved) {
+                pivotX = fullW / 2f
+                pivotY = height / 2f
+                translationX = 0f
+                val s = 0.90f + 0.10f * openness
+                scaleX = s
+                scaleY = s
+            } else {
+                pivotX = if (dockOnLeft) 0f else fullW
+                pivotY = height / 2f
+                scaleX = 1f
+                scaleY = 1f
+                translationX = (if (dockOnLeft) -1f else 1f) * fullW * (1f - openness) * 0.85f
+            }
         }
     }
 
     private fun show(next: Page, animate: Boolean = true) {
         root.removeCallbacks(dismissReceipt)
         root.removeCallbacks(liveSecondTick)
+        dockReturnMotion?.cancel()
+        dockReturnMotion = null
         motion?.cancel()
         removeOutgoing()
+
         val previousRoot = root
         val previousPanel = surface
-        val keepPinned = next == Page.MINI || (next == page && pinned)
+        val preservePin = next == Page.MINI ||
+            (next == Page.TIMER && page == Page.MINI) ||
+            (next == page && pinned)
+
         previousPanel?.animate()?.cancel()
-        pinned = if (next == Page.MINI) true else keepPinned
+        pinned = if (next == Page.MINI) true else preservePin
+
+        // Preserve custom floating position across pinned <-> capsule transitions; reset when returning to edge rail
+        if (!pinned || next == Page.TOOLS || next == Page.GRIP) {
+            resetFloatingToHome()
+        }
+
         page = next
         root = EdgeFrame(ctx)
         render()
@@ -297,11 +415,27 @@ internal class LightSidebar(
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         )
         val h = panel.measuredHeight.coerceAtLeast(1)
+        val winW = w + ctx.dp(14)
+        val winH = h + ctx.dp(12)
+
+        val (targetX, targetY) = if (floatingMoved) {
+            clampFloatingCoords(floatingInwardX, floatingCenterY, winW, winH).also {
+                floatingInwardX = it.first
+                floatingCenterY = it.second
+            }
+        } else {
+            0 to computeHomeYOffsetPx()
+        }
+
         val bounds = WindowManager.LayoutParams().apply {
             copyFrom(params)
-            width = w + ctx.dp(14)
-            height = h + ctx.dp(12)
+            width = winW
+            height = winH
+            x = targetX
+            y = targetY
         }
+        activeBounds = bounds
+
         if (previousRoot.isAttachedToWindow) outgoing = previousRoot
         wm.addView(root, bounds)
         paintOpen(openness)
@@ -405,10 +539,6 @@ internal class LightSidebar(
         if (tabular) fontFeatureSettings = "tnum"
     }
 
-    /**
-     * Attaches immediate spring-like tactile press scale, pressed background tint,
-     * and semantic haptic feedback to overlay controls.
-     */
     private fun <T : View> bindTactile(
         view: T,
         normalColor: Int? = null,
@@ -460,11 +590,10 @@ internal class LightSidebar(
         progressTrack = null
         progressFill = null
         root.clipChildren = false
-        params.x = 0
 
         val cornerDp = when (page) {
             Page.MINI, Page.RECEIPT -> 19
-            Page.TIMER, Page.DEFAULT -> 16
+            Page.TIMER, Page.DEFAULT, Page.REFERENCE -> 16
             else -> 17
         }
         val panel = FrameLayout(ctx).apply {
@@ -484,6 +613,7 @@ internal class LightSidebar(
             Page.TOOLS -> toolColumn()
             Page.TIMER -> timePanel(editDefault = false)
             Page.DEFAULT -> timePanel(editDefault = true)
+            Page.REFERENCE -> referencePanel()
             Page.MINI -> miniCapsulePanel()
             Page.RECEIPT -> {
                 panel.addView(
@@ -512,8 +642,21 @@ internal class LightSidebar(
             background = shape(lilac, 12)
         }
 
-        fun addRow(group: LinearLayout, item: ToolItem, settingsRow: Boolean) {
-            val isRunningRow = !settingsRow && item.edge == EdgeAction.KeepAwake && until > 0L
+        fun addRow(group: LinearLayout, item: ToolItem, index: Int, settingsRow: Boolean) {
+            if (index > 0) {
+                group.addView(
+                    View(ctx).apply { background = shape(0x2BA796B8, 1) },
+                    LinearLayout.LayoutParams(-1, ctx.dp(1).coerceAtLeast(1)).apply {
+                        leftMargin = ctx.dp(9)
+                        rightMargin = ctx.dp(9)
+                    }
+                )
+            }
+            val action = requireNotNull(item.edge)
+            val isRunningRow = !settingsRow && when (action) {
+                EdgeAction.KeepAwake -> until > 0L
+                EdgeAction.ReferenceImage -> hasReference
+            }
             val baseBg = when {
                 settingsRow -> Color.TRANSPARENT
                 isRunningRow -> lilac
@@ -521,9 +664,12 @@ internal class LightSidebar(
             }
             val pressedBg = if (settingsRow) 0xFFE2D8EE.toInt() else 0xFFEAE3F5.toInt()
             val row = FrameLayout(ctx).apply {
-                val action = requireNotNull(item.edge)
+                val iconRes = when (action) {
+                    EdgeAction.KeepAwake -> R.drawable.ic_sun
+                    EdgeAction.ReferenceImage -> R.drawable.ic_crop
+                }
                 val icon = ImageView(ctx).apply {
-                    setImageResource(when (action) { EdgeAction.KeepAwake -> R.drawable.ic_sun })
+                    setImageResource(iconRes)
                     setColorFilter(if (isRunningRow) accent else ink)
                     if (settingsRow) {
                         translationX = -ctx.dp(2).toFloat()
@@ -544,7 +690,6 @@ internal class LightSidebar(
                         }
                     )
                 } else if (isRunningRow) {
-                    // Active dot indicator on tool row
                     addView(
                         View(ctx).apply { background = shape(accent, 3) },
                         FrameLayout.LayoutParams(ctx.dp(5), ctx.dp(5), Gravity.TOP or Gravity.END).apply {
@@ -563,16 +708,24 @@ internal class LightSidebar(
                 scaleDown = 0.92f,
                 haptic = HapticKind.Tap
             ) {
-                when (requireNotNull(item.edge)) {
+                when (action) {
                     EdgeAction.KeepAwake -> show(if (settingsRow) Page.DEFAULT else Page.TIMER)
+                    EdgeAction.ReferenceImage -> {
+                        if (!settingsRow && !hasReference) {
+                            collapse()
+                            ReferenceCropActivity.openPicker(ctx)
+                        } else {
+                            show(Page.REFERENCE)
+                        }
+                    }
                 }
             }
-            group.addView(row, -1, ctx.dp(50))
+            group.addView(row, -1, ctx.dp(48))
         }
 
-        for (item in sidebarTools) {
-            addRow(tools, item, false)
-            addRow(prefs, item, true)
+        sidebarTools.forEachIndexed { idx, item ->
+            addRow(tools, item, idx, false)
+            addRow(prefs, item, idx, true)
         }
         stack.addView(tools, -1, -2)
         stack.addView(prefs, -1, -2)
@@ -584,8 +737,9 @@ internal class LightSidebar(
             addView(stack)
         }
         railScroll = scroll
+        val contentH = ctx.dp(48) * sidebarTools.size + ctx.dp(1).coerceAtLeast(1) * (sidebarTools.size - 1).coerceAtLeast(0)
         val height = minOf(
-            ctx.dp(50) * sidebarTools.size,
+            contentH,
             ctx.dp(250),
             (ctx.resources.displayMetrics.heightPixels * 0.4f).toInt()
         )
@@ -627,7 +781,7 @@ internal class LightSidebar(
     private fun paintFace(value: Float) {
         progress = value.coerceIn(0f, 1f)
         val w = ctx.dp(44)
-        val h = ctx.dp(50) * sidebarTools.size
+        val h = ctx.dp(49) * sidebarTools.size
         val viewport = railScroll?.height?.takeIf { it > 0 } ?: h
         val scrollY = railScroll?.scrollY ?: 0
         val cut = (w * (1 - progress)).roundToInt()
@@ -675,40 +829,47 @@ internal class LightSidebar(
             button.setColorFilter(if (pinned) accent else 0xFF706979.toInt())
             button.background = shape(if (pinned) lilac else Color.TRANSPARENT, 8)
             button.isSelected = pinned
-            button.contentDescription = if (pinned) "取消置顶" else "置顶，点面板外保持显示"
+            button.contentDescription = if (pinned) "取消置顶（恢复贴边）" else "置顶面板（可自由拖动位置）"
         }
         button.setPadding(ctx.dp(6), ctx.dp(6), ctx.dp(6), ctx.dp(6))
         reflect()
         bindTactile(button, scaleDown = 0.88f, haptic = HapticKind.Tap) {
             pinned = !pinned
             reflect()
+            if (!pinned && floatingMoved) {
+                animateBackToHomeDock()
+            }
         }
         return button
     }
 
+    /**
+     * Compact capsule View: supports 2D free-screen dragging anywhere, 1-tap expand back to TIMER
+     * (preserving floating position), 1-tap stop, and 1-tap hide-to-edge while keeping timer running.
+     */
     private fun miniCapsulePanel() {
         val leftMs = (until - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(ctx.dp(8), ctx.dp(5), ctx.dp(6), ctx.dp(5))
+            setPadding(ctx.dp(8), ctx.dp(5), ctx.dp(5), ctx.dp(5))
         }
         val expandZone = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            contentDescription = "展开常亮详情面板"
+            contentDescription = "点按展开详情，按住可自由拖动"
         }
         expandZone.addView(
             ImageView(ctx).apply {
                 setImageResource(R.drawable.ic_sun)
                 setColorFilter(accent)
             },
-            LinearLayout.LayoutParams(ctx.dp(15), ctx.dp(15))
+            LinearLayout.LayoutParams(ctx.dp(14), ctx.dp(14))
         )
-        val clockLabel = label(formatCountdownClock((leftMs + 999L) / 1000L), 13f, tabular = true).apply {
+        val clockLabel = label(formatCountdownClock((leftMs + 999L) / 1000L), 12.5f, tabular = true).apply {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(accent)
-            setPadding(ctx.dp(5), 0, ctx.dp(4), 0)
+            setPadding(ctx.dp(4), 0, ctx.dp(3), 0)
         }
         miniTimeView = clockLabel
         expandZone.addView(clockLabel)
@@ -735,8 +896,129 @@ internal class LightSidebar(
             scaleDown = 0.91f,
             haptic = HapticKind.Stop
         ) { onStop() }
-        row.addView(stopChip, LinearLayout.LayoutParams(ctx.dp(36), ctx.dp(24)))
+        row.addView(stopChip, LinearLayout.LayoutParams(ctx.dp(35), ctx.dp(24)).apply { rightMargin = ctx.dp(3) })
+
+        // Hide-to-edge icon button (keeps timer active in background)
+        val foldIcon = object : View(ctx) {
+            private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = context.dpf(1.6f)
+                strokeCap = Paint.Cap.ROUND
+                color = 0xFF6E657B.toInt()
+            }
+            override fun onDraw(canvas: Canvas) {
+                val cx = width / 2f
+                val cy = height / 2f
+                val half = context.dpf(3.8f)
+                canvas.drawLine(cx - half, cy, cx + half, cy, p)
+            }
+        }.apply {
+            contentDescription = "收起胶囊至侧边，继续常亮"
+        }
+        bindTactile(
+            view = foldIcon,
+            normalColor = 0xFFF2EFF8.toInt(),
+            pressedColor = lilac,
+            radiusDp = 12,
+            scaleDown = 0.88f,
+            haptic = HapticKind.Tap
+        ) { collapse() }
+        row.addView(foldIcon, LinearLayout.LayoutParams(ctx.dp(24), ctx.dp(24)))
+
         surface?.addView(row, -1, ctx.dp(38))
+    }
+
+    /**
+     * Sidebar Reference Image quick-control panel (also supports Pin + 2D free drag per universal rule).
+     */
+    private fun referencePanel() {
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dp(8), ctx.dp(7), ctx.dp(8), ctx.dp(8))
+        }
+        val head = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
+        val back = label("悬浮参考图", 12f).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.CENTER_VERTICAL or Gravity.LEFT
+            contentDescription = "返回工具"
+            setCompoundDrawablesWithIntrinsicBounds(R.drawable.rail_back, 0, 0, 0)
+            compoundDrawablePadding = ctx.dp(1)
+            setPadding(ctx.dp(2), 0, ctx.dp(4), 0)
+        }
+        bindTactile(
+            view = back,
+            normalColor = Color.TRANSPARENT,
+            pressedColor = lilac,
+            radiusDp = 8,
+            scaleDown = 0.95f,
+            haptic = HapticKind.Tap
+        ) { show(Page.TOOLS) }
+        head.addView(back, LinearLayout.LayoutParams(0, -1, 1f))
+        head.addView(pinButton(), LinearLayout.LayoutParams(ctx.dp(27), ctx.dp(27)))
+        col.addView(head, -1, ctx.dp(29))
+
+        val pickBtn = label(if (hasReference) "换一张图" else "选图框选", 11.5f).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(Color.WHITE)
+        }
+        bindTactile(
+            view = pickBtn,
+            normalColor = accent,
+            pressedColor = 0xFF473589.toInt(),
+            radiusDp = 9,
+            scaleDown = 0.94f,
+            haptic = HapticKind.Confirm
+        ) {
+            if (!pinned) collapse()
+            ReferenceCropActivity.openPicker(ctx)
+        }
+        col.addView(pickBtn, LinearLayout.LayoutParams(-1, ctx.dp(31)).apply { topMargin = ctx.dp(6) })
+
+        if (hasReference) {
+            val subRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            if (ReferenceStore.sourceBitmap != null) {
+                val recropBtn = label("重裁选区", 10.5f).apply {
+                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                    setTextColor(accent)
+                }
+                bindTactile(
+                    view = recropBtn,
+                    normalColor = lilac,
+                    pressedColor = 0xFFE0D6F0.toInt(),
+                    radiusDp = 8,
+                    scaleDown = 0.93f,
+                    haptic = HapticKind.Tap
+                ) {
+                    if (!pinned) collapse()
+                    ReferenceCropActivity.openRecrop(ctx)
+                }
+                subRow.addView(recropBtn, LinearLayout.LayoutParams(0, ctx.dp(26), 1f).apply { rightMargin = ctx.dp(5) })
+            }
+            val closeBtn = label("关闭贴图", 10.5f).apply {
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(0xFF3E3159.toInt())
+            }
+            bindTactile(
+                view = closeBtn,
+                normalColor = 0xFFEDEAF4.toInt(),
+                pressedColor = 0xFFDFDAE9.toInt(),
+                radiusDp = 8,
+                scaleDown = 0.93f,
+                haptic = HapticKind.Stop
+            ) { onCloseReference() }
+            subRow.addView(closeBtn, LinearLayout.LayoutParams(0, ctx.dp(26), 1f))
+            col.addView(subRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(5) })
+        } else {
+            col.addView(
+                label("也可从相册分享到 ForPhone", 10f).apply { setTextColor(0xFF716A79.toInt()) },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(6) }
+            )
+        }
+
+        surface?.addView(col)
     }
 
     private fun timePanel(editDefault: Boolean) {
@@ -821,7 +1103,6 @@ internal class LightSidebar(
             ) { show(Page.MINI) }
             col.addView(countdown, LinearLayout.LayoutParams(-1, ctx.dp(54)).apply { topMargin = ctx.dp(5) })
 
-            // Live progress bar
             val track = FrameLayout(ctx).apply {
                 background = shape(0xFFECE7F6.toInt(), 2)
             }
@@ -833,7 +1114,6 @@ internal class LightSidebar(
             progressFill = fill
             col.addView(track, LinearLayout.LayoutParams(-1, ctx.dp(3)).apply { topMargin = ctx.dp(5) })
 
-            // Compact footer: capsule hint + 1-tap +5m quick extend
             val footRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -882,7 +1162,6 @@ internal class LightSidebar(
             picker = clock
             col.addView(clock, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(3) })
 
-            // Space-efficient 1-tap presets row
             val presetsRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
@@ -913,16 +1192,30 @@ internal class LightSidebar(
         surface?.addView(col)
     }
 
+    /**
+     * Window root handling:
+     * 1. When [pinned] is true (any pinned tool panel or [Page.MINI] capsule): standard ViewGroup
+     *    interception enables smooth 2D free-screen dragging while allowing child controls
+     *    (like [EdgeClock] drums calling requestDisallowInterceptTouchEvent) and button taps to work naturally.
+     * 2. When [pinned] is false: edge-docked horizontal fold-to-close and rail face swipe gestures.
+     */
     private inner class EdgeFrame(context: Context) : FrameLayout(context) {
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
         private var x0 = 0f
         private var y0 = 0f
+
+        // Unpinned edge-gesture state
         private var startProgress = 0f
-        private var dragging = false
+        private var edgeDragging = false
         private var canFold = false
         private var fold = false
         private var crossedDetent = false
         private var velocity: VelocityTracker? = null
+
+        // Pinned 2D free-drag state
+        private var floatingDragging = false
+        private var dragStartInwardX = 0
+        private var dragStartCenterY = 0
 
         init {
             isHapticFeedbackEnabled = true
@@ -933,25 +1226,101 @@ internal class LightSidebar(
             systemGestureExclusionRects = listOf(Rect(0, 0, w, h))
         }
 
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            if (this !== root || !pinned || page == Page.TOOLS || page == Page.GRIP) {
+                return super.onInterceptTouchEvent(ev)
+            }
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    x0 = ev.rawX
+                    y0 = ev.rawY
+                    floatingDragging = false
+                    val b = activeBounds
+                    dragStartInwardX = b?.x ?: floatingInwardX
+                    dragStartCenterY = b?.y ?: floatingCenterY
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (hypot(ev.rawX - x0, ev.rawY - y0) > slop) {
+                        floatingDragging = true
+                        dockReturnMotion?.cancel()
+                        dockReturnMotion = null
+                        Haptics.tick(this, throttleMs = 60L)
+                        surface?.animate()?.scaleX(1.02f)?.scaleY(1.02f)?.setDuration(100)?.start()
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    floatingDragging = false
+                }
+            }
+            return super.onInterceptTouchEvent(ev)
+        }
+
+        override fun onTouchEvent(ev: MotionEvent): Boolean {
+            if (this === root && pinned && page != Page.TOOLS && page != Page.GRIP) {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        x0 = ev.rawX
+                        y0 = ev.rawY
+                        val b = activeBounds
+                        dragStartInwardX = b?.x ?: floatingInwardX
+                        dragStartCenterY = b?.y ?: floatingCenterY
+                        return true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = ev.rawX - x0
+                        val dy = ev.rawY - y0
+                        if (!floatingDragging && hypot(dx, dy) > slop) {
+                            floatingDragging = true
+                            dockReturnMotion?.cancel()
+                            dockReturnMotion = null
+                            Haptics.tick(this, throttleMs = 60L)
+                            surface?.animate()?.scaleX(1.02f)?.scaleY(1.02f)?.setDuration(100)?.start()
+                        }
+                        if (floatingDragging) {
+                            floatingMoved = true
+                            val nextInwardX = dragStartInwardX + (if (dockOnLeft) dx else -dx).roundToInt()
+                            val nextCenterY = dragStartCenterY + dy.roundToInt()
+                            applyFloatingPosition(nextInwardX, nextCenterY)
+                        }
+                        return true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (floatingDragging) {
+                            floatingDragging = false
+                            surface?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(140)?.setInterpolator(glide)?.start()
+                            Haptics.gestureEnd(this)
+                        }
+                        return true
+                    }
+                }
+            }
+            return super.onTouchEvent(ev)
+        }
+
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             if (this !== root) return false
+            if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                if (openTarget && !pinned && !handle.tracking) collapse()
+                return true
+            }
+            // When pinned (including MINI capsule), delegate to standard ViewGroup intercept/touch for 2D free drag
+            if (pinned && page != Page.TOOLS && page != Page.GRIP) {
+                return super.dispatchTouchEvent(event)
+            }
+
             val dx = event.rawX - x0
             when (event.actionMasked) {
-                MotionEvent.ACTION_OUTSIDE -> {
-                    if (openTarget && !pinned && !handle.tracking) collapse()
-                    return true
-                }
                 MotionEvent.ACTION_DOWN -> {
                     x0 = event.rawX
                     y0 = event.rawY
-                    dragging = false
+                    edgeDragging = false
                     fold = false
                     velocity?.recycle()
                     velocity = VelocityTracker.obtain().also { it.addMovement(event) }
                     canFold = when (page) {
                         Page.TOOLS -> event.y >= height - ctx.dp(42)
-                        Page.TIMER, Page.DEFAULT -> event.y <= ctx.dp(42)
-                        Page.MINI -> true
+                        Page.TIMER, Page.DEFAULT, Page.REFERENCE -> event.y <= ctx.dp(42)
                         else -> false
                     }
                     val stack = railScroll
@@ -964,13 +1333,13 @@ internal class LightSidebar(
                 MotionEvent.ACTION_MOVE -> {
                     velocity?.addMovement(event)
                     if (canFold || page == Page.TOOLS) {
-                        if (!dragging && abs(dx) > slop && abs(dx) > 1.15f * abs(event.rawY - y0)) {
+                        if (!edgeDragging && abs(dx) > slop && abs(dx) > 1.15f * abs(event.rawY - y0)) {
                             fold = canFold && (if (dockOnLeft) dx < 0f else dx > 0f)
                             if (!fold && page != Page.TOOLS) return super.dispatchTouchEvent(event)
                             val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
                             super.dispatchTouchEvent(cancel)
                             cancel.recycle()
-                            dragging = true
+                            edgeDragging = true
                             motion?.cancel()
                             if (fold) {
                                 cancelOpening()
@@ -984,7 +1353,7 @@ internal class LightSidebar(
                                 }
                             }
                         }
-                        if (dragging) {
+                        if (edgeDragging) {
                             if (fold) {
                                 val nextOpen = (startProgress + (if (dockOnLeft) dx else -dx) / ctx.dp(56)).coerceIn(0f, 1f)
                                 val above = nextOpen >= 0.52f
@@ -1012,8 +1381,8 @@ internal class LightSidebar(
                     val vx = velocity?.xVelocity ?: 0f
                     velocity?.recycle()
                     velocity = null
-                    if (dragging) {
-                        dragging = false
+                    if (edgeDragging) {
+                        edgeDragging = false
                         val cancelled = event.actionMasked == MotionEvent.ACTION_CANCEL
                         val flickThreshold = ctx.dpf(220f)
                         if (fold) {
