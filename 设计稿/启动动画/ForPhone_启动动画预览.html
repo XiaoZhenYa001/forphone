@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ForPhone · 启动动画实机交互预览</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    min-height: 100vh;
+    background: #F4F3F8;
+    color: #20212C;
+    font: 14px/1.6 "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(40px, 6vw, 96px);
+    padding: 36px 28px;
+    flex-wrap: wrap;
+  }
+  /* Android 9:16 Phone Mockup */
+  .phone-shell {
+    width: 376px;
+    height: 780px;
+    border-radius: 46px;
+    padding: 11px;
+    background: linear-gradient(145deg, #3C3A52 0%, #1F1E2B 30%, #151420 75%, #2D2A42 100%);
+    box-shadow: 0 36px 76px -18px rgba(24, 18, 52, 0.36), inset 0 0 0 1.5px rgba(255,255,255,0.18);
+    position: relative;
+    flex: none;
+  }
+  .phone-screen {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 36px;
+    overflow: hidden;
+    background: #110E22;
+    isolation: isolate;
+  }
+  .punch-hole {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    width: 12px; height: 12px; border-radius: 50%; background: #14131D; z-index: 30;
+    box-shadow: inset 0 0 0 2px #262535;
+  }
+  .status-bar {
+    position: absolute; top: 0; left: 0; right: 0; height: 38px; padding: 0 24px;
+    display: flex; align-items: center; justify-content: space-between;
+    font: 700 12px "Segoe UI", Arial, sans-serif; z-index: 25;
+    transition: color 300ms ease;
+  }
+  .home-pill {
+    position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
+    width: 106px; height: 4px; border-radius: 99px; z-index: 30;
+    background: rgba(255,255,255,0.28); transition: background 300ms ease;
+  }
+  #stage {
+    position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: pointer; z-index: 10;
+  }
+
+  /* Authentic ForPhone Home Preview (for Launch -> Home transition simulation) */
+  .home-sim {
+    position: absolute; inset: 0; background: #F6F6FA; padding: 48px 18px 24px;
+    opacity: 0; pointer-events: none; z-index: 8; transform: scale(0.96);
+    transition: opacity 420ms ease-out, transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .home-sim.visible { opacity: 1; transform: scale(1); }
+  .home-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; }
+  .home-top h2 { font-size: 23px; font-weight: 700; color: #20212C; }
+  .home-gear {
+    width: 34px; height: 34px; border-radius: 11px; background: #EEEAF8; color: #5843A4;
+    display: grid; place-items: center; font-size: 16px;
+  }
+  .preview-card {
+    background: #FFFFFF; border: 1px solid #E7E5EE; border-radius: 20px; padding: 15px 16px;
+    margin-bottom: 16px; box-shadow: 0 6px 20px rgba(32, 28, 56, 0.04);
+  }
+  .pc-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .pc-badge { font-size: 11px; font-weight: 700; color: #5843A4; background: #EEEAF8; padding: 3px 10px; border-radius: 99px; }
+  .tool-card {
+    display: flex; align-items: center; gap: 12px; background: #FFFFFF; border: 1px solid #E7E5EE;
+    border-radius: 17px; padding: 12px 14px; margin-bottom: 10px;
+  }
+  .tc-ic { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-size: 18px; flex: none; }
+  .tc-txt b { display: block; font-size: 14px; color: #20212C; }
+  .tc-txt span { font-size: 11.5px; color: #626571; }
+  .home-edge-grip {
+    position: absolute; right: 0; top: 65%; transform: translateY(-50%);
+    width: 6px; height: 54px; border-radius: 5px 0 0 5px; background: #6750B8;
+    box-shadow: -2px 0 10px rgba(88, 67, 164, 0.42);
+  }
+
+  /* Right Studio Control Panel */
+  aside {
+    width: 410px;
+    max-width: 100%;
+    background: #FFFFFF;
+    border: 1px solid #E6E3F0;
+    border-radius: 28px;
+    padding: 28px 28px 26px;
+    box-shadow: 0 20px 50px -24px rgba(38, 30, 74, 0.16);
+  }
+  .kicker {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 4px 12px; border-radius: 99px; background: #EEEAF8; color: #5843A4;
+    font-size: 12px; font-weight: 700; letter-spacing: 0.05em; margin-bottom: 12px;
+  }
+  h1 { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 6px; color: #1C1B29; }
+  .lead { font-size: 13.5px; color: #646677; margin-bottom: 22px; }
+
+  .sec-label { font-size: 12px; font-weight: 700; color: #6E6B80; letter-spacing: 0.04em; margin-bottom: 9px; }
+  .concept-list { display: flex; flex-direction: column; gap: 9px; margin-bottom: 20px; }
+  .concept-btn {
+    text-align: left; border: 1.5px solid #E7E4F1; background: #FAF9FD; border-radius: 16px;
+    padding: 12px 14px; cursor: pointer; transition: all 160ms ease;
+  }
+  .concept-btn:hover { border-color: #C4B7EC; background: #F5F2FC; }
+  .concept-btn.active {
+    border-color: #5843A4; background: #F1ECFA;
+    box-shadow: 0 6px 18px rgba(88, 67, 164, 0.12);
+  }
+  .concept-btn b { display: block; font-size: 14.5px; color: #20212C; margin-bottom: 2px; }
+  .concept-btn.active b { color: #4A3594; }
+  .concept-btn span { display: block; font-size: 12px; color: #66687A; }
+
+  .controls-grid {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px;
+  }
+  .btn {
+    border: 1px solid #DFDCEB; background: #FFFFFF; color: #262538; border-radius: 12px;
+    padding: 9px 12px; font: 600 13px inherit; cursor: pointer; transition: all 140ms ease;
+  }
+  .btn:hover { background: #F5F2FC; border-color: #C6B9EE; }
+  .btn.primary {
+    background: #5843A4; border-color: #5843A4; color: #FFFFFF;
+    box-shadow: 0 6px 16px rgba(88, 67, 164, 0.28);
+  }
+  .btn.primary:hover { background: #4A3791; }
+  .btn.on { background: #EEEAF8; border-color: #8870DC; color: #4B3696; }
+
+  .scrub-box {
+    background: #F7F6FB; border: 1px solid #EAE7F3; border-radius: 14px;
+    padding: 12px 14px; margin-bottom: 16px;
+  }
+  .scrub-top { display: flex; justify-content: space-between; font-size: 12px; color: #646677; margin-bottom: 8px; }
+  .scrub-top strong { color: #5843A4; font-family: "Consolas", monospace; }
+  input[type=range] { width: 100%; accent-color: #5843A4; cursor: pointer; }
+
+  .tech-note {
+    font-size: 12px; color: #6F7182; background: #FAF9FD; border-top: 1px solid #ECE9F4;
+    padding-top: 13px; line-height: 1.7;
+  }
+  .tech-note b { color: #3D365A; }
+</style>
+</head>
+<body>
+<main>
+  <!-- Left: 9:16 Android Phone Launch Preview -->
+  <div class="phone-shell">
+    <div class="phone-screen" id="phoneScreen">
+      <div class="punch-hole"></div>
+      <div class="status-bar" id="statusBar">
+        <span>09:41</span>
+        <span>5G · 100%</span>
+      </div>
+      <canvas id="stage" title="点击重播启动动画"></canvas>
+
+      <!-- Home screen preview when "模拟进首页" is enabled -->
+      <div class="home-sim" id="homeSim">
+        <div class="home-top">
+          <h2>我的工具</h2>
+          <div class="home-gear">⚙</div>
+        </div>
+        <div class="preview-card">
+          <div class="pc-row"><strong style="font-size:14px">贴边侧边栏</strong><span class="pc-badge">已启用 · 65%</span></div>
+          <div style="font-size:12px;color:#66687A">屏幕右缘轻轻一划，3 项跨应用工具随叫随到</div>
+        </div>
+        <div class="tool-card">
+          <div class="tc-ic" style="background:#FFF0D8;color:#D67B18">☀</div>
+          <div class="tc-txt"><b>屏幕常亮</b><span>按需设定亮屏时长与独立迷你胶囊</span></div>
+        </div>
+        <div class="tool-card">
+          <div class="tc-ic" style="background:#ECE7F9;color:#5843A4">⊞</div>
+          <div class="tc-txt"><b>悬浮参考图</b><span>抓屏或选图框选贴在屏幕上</span></div>
+        </div>
+        <div class="tool-card">
+          <div class="tc-ic" style="background:#E8EEFC;color:#2E59B8">☰</div>
+          <div class="tc-txt"><b>分段浮块</b><span>空白输入与拖拽磁吸合并自动编号</span></div>
+        </div>
+        <div class="home-edge-grip"></div>
+      </div>
+
+      <div class="home-pill" id="homePill"></div>
+    </div>
+  </div>
+
+  <!-- Right: Controls -->
+  <aside>
+    <div class="kicker">NATIVE 120FPS PHYSICS · 非视频矢量动效</div>
+    <h1>ForPhone 启动动画</h1>
+    <p class="lead">纯数学弹簧物理与 Canvas 矢量渲染，60–120fps 逐帧丝滑，可直接 1:1 移植为 Android Jetpack Compose 启动层。</p>
+
+    <div class="sec-label">选择创意方案（3 套完整动效）</div>
+    <div class="concept-list" id="conceptList">
+      <button class="concept-btn active" data-mode="hop">
+        <b>01 跃动碰撞（演绎你的创意）</b>
+        <span>F 与 P 带着挤压拉伸蹦蹦跳跳走向中心，其余字母从天而降，最终撞击弹开并磁吸归位</span>
+      </button>
+      <button class="concept-btn" data-mode="morph">
+        <b>02 琉璃构字 · 化标成词（品牌定制）</b>
+        <span>贴边紫条滑入展开成「01 琉璃构字」图标，随后向左轻推拉出 ForPhone 完整字标</span>
+      </button>
+      <button class="concept-btn" data-mode="magnet">
+        <b>03 磁吸浮块 · 拼合共振（功能定制）</b>
+        <span>「一、For」与「二、Phone」双浮块飘入产生磁吸电弧，瞬间碰撞融合成统一字标</span>
+      </button>
+    </div>
+
+    <div class="scrub-box">
+      <div class="scrub-top">
+        <span id="phaseLabel">阶段：F/P 跃动进场</span>
+        <strong id="timeReadout">0.00 / 3.30s</strong>
+      </div>
+      <input id="scrubber" type="range" min="0" max="1000" value="0">
+    </div>
+
+    <div class="controls-grid">
+      <button class="btn primary" id="btnReplay">↻ 重新播放</button>
+      <button class="btn" id="btnPause">⏸ 暂停</button>
+      <button class="btn" id="btnSpeed">速度：1.0×</button>
+      <button class="btn" id="btnTheme">主题：深色琉璃</button>
+      <button class="btn" id="btnSfx">触感音效：关</button>
+      <button class="btn on" id="btnHomeSim">衔接首页：开</button>
+      <button class="btn" id="btnWord" style="grid-column: span 2">文字拼写：ForPhone（点此可切换 ForPhon）</button>
+    </div>
+
+    <div class="tech-note">
+      <b>为什么不用视频做启动动画？</b><br>
+      视频体积大、首帧解码延迟且高刷屏容易模糊；这套基于 <b>弹簧阻尼 + 挤压拉伸 + 动态地面投影 + 矢量扫光</b> 的实时渲染方案，在 Android Compose 中只需 <b>&lt; 250 行 Kotlin</b> 即可零包体负担跑满 120Hz，并能直接无缝淡入「我的工具」首页。
+    </div>
+  </aside>
+</main>
+
+<script>
+(() => {
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  const statusBar = document.getElementById('statusBar');
+  const homePill = document.getElementById('homePill');
+  const homeSim = document.getElementById('homeSim');
+  const scrubber = document.getElementById('scrubber');
+  const phaseLabel = document.getElementById('phaseLabel');
+  const timeReadout = document.getElementById('timeReadout');
+  const conceptBtns = [...document.querySelectorAll('.concept-btn')];
+  const btnReplay = document.getElementById('btnReplay');
+  const btnPause = document.getElementById('btnPause');
+  const btnSpeed = document.getElementById('btnSpeed');
+  const btnTheme = document.getElementById('btnTheme');
+  const btnSfx = document.getElementById('btnSfx');
+  const btnHomeSim = document.getElementById('btnHomeSim');
+  const btnWord = document.getElementById('btnWord');
+
+  const DURATIONS = { hop: 3.30, morph: 2.95, magnet: 3.05 };
+  let state = {
+    mode: 'hop',
+    word: 'ForPhone',
+    dark: true,
+    speed: 1.0,
+    playing: true,
+    sfx: false,
+    simHome: true,
+    t: 0,
+    holdTimer: 0,
+    lastTs: null,
+  };
+
+  // === Procedural Web Audio Foley SFX ===
+  let audioCtx = null;
+  function ensureAudio() {
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) audioCtx = new AC();
+    }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  }
+  function playPop(freq = 360, vol = 0.08, dur = 0.09) {
+    if (!state.sfx || !audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq * 0.72, now);
+    osc.frequency.exponentialRampToValueAtTime(freq * 1.36, now + dur * 0.45);
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.85, now + dur);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(g).connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + dur + 0.02);
+  }
+  function playChime(notes = [587.33, 739.99, 880, 1174.66], vol = 0.07) {
+    if (!state.sfx || !audioCtx) return;
+    const now = audioCtx.currentTime;
+    notes.forEach((f, idx) => {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'triangle';
+      const st = now + idx * 0.028;
+      osc.frequency.setValueAtTime(f, st);
+      g.gain.setValueAtTime(0.0001, st);
+      g.gain.linearRampToValueAtTime(vol / (1 + idx * 0.25), st + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, st + 0.65);
+      osc.connect(g).connect(audioCtx.destination);
+      osc.start(st); osc.stop(st + 0.7);
+    });
+  }
+  function triggerAudioCues(prevT, curT) {
+    if (!state.sfx || curT <= prevT) return;
+    const hit = (tc) => prevT < tc && curT >= tc;
+    if (state.mode === 'hop') {
+      if (hit(0.46)) playPop(320, 0.06, 0.08);
+      if (hit(0.54)) playPop(355, 0.055, 0.08);
+      if (hit(0.86)) playPop(410, 0.07, 0.085);
+      if (hit(0.95)) playPop(450, 0.065, 0.085);
+      if (hit(1.16)) playPop(520, 0.045, 0.06);
+      if (hit(1.26)) playPop(580, 0.045, 0.06);
+      if (hit(1.36)) playPop(640, 0.045, 0.06);
+      if (hit(1.62)) { playPop(220, 0.11, 0.14); playChime([587.33, 739.99, 880, 1174.66], 0.075); }
+    } else if (state.mode === 'morph') {
+      if (hit(0.42)) playPop(340, 0.06, 0.09);
+      if (hit(0.82)) playPop(520, 0.065, 0.09);
+      if (hit(0.96)) playPop(660, 0.065, 0.09);
+      if (hit(1.42)) playChime([587.33, 880, 1174.66], 0.065);
+    } else {
+      if (hit(0.65)) playPop(380, 0.05, 0.08);
+      if (hit(1.52)) { playPop(240, 0.11, 0.13); playChime([523.25, 659.25, 783.99, 1046.5], 0.075); }
+    }
+  }
+
+  const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const prog = (t, t0, t1) => clamp((t - t0) / Math.max(1e-5, t1 - t0), 0, 1);
+  const easeOutCubic = x => 1 - Math.pow(1 - x, 3);
+  const easeInOutCubic = x => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  const easeOutBack = x => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+  const spring = (dt, freq = 18, damp = 7.2) => dt <= 0 ? 0 : 1 - Math.exp(-damp * dt) * Math.cos(freq * dt);
+  const dampedWave = (dt, freq = 22, damp = 7.5) => dt <= 0 ? 0 : Math.exp(-damp * dt) * Math.sin(freq * dt);
+  const seeded = s => { const x = Math.sin(s * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
+
+  function drawRoundRect(c, x, y, w, h, r) {
+    const rr = Math.min(r, w / 2, h / 2);
+    c.beginPath();
+    c.moveTo(x + rr, y);
+    c.arcTo(x + w, y, x + w, y + h, rr);
+    c.arcTo(x + w, y + h, x, y + h, rr);
+    c.arcTo(x, y + h, x, y, rr);
+    c.arcTo(x, y, x + w, y, rr);
+    c.closePath();
+  }
+
+  function layoutWord(c, word, fontSize) {
+    c.font = `800 ${fontSize}px "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`;
+    const chars = [...word];
+    const tracking = fontSize * 0.024;
+    const widths = chars.map(ch => c.measureText(ch).width);
+    const totalW = widths.reduce((a, b) => a + b, 0) + tracking * Math.max(0, chars.length - 1);
+    let x = -totalW / 2;
+    return chars.map((ch, idx) => {
+      const cx = x + widths[idx] / 2;
+      x += widths[idx] + tracking;
+      return { ch, idx, cx, w: widths[idx], isCap: ch === 'F' || ch === 'P' };
+    });
+  }
+
+  function drawFloorShadow(c, x, baseY, width, heightAbove, alphaScale, dark) {
+    if (alphaScale <= 0.01) return;
+    const hf = clamp(1 - heightAbove / 220, 0.16, 1.0);
+    const rx = width * 0.56 * lerp(0.5, 1.12, hf);
+    const ry = Math.max(3, width * 0.14 * lerp(0.45, 1.0, hf));
+    const a = alphaScale * hf * (dark ? 0.46 : 0.20);
+    c.save();
+    const g = c.createRadialGradient(x, baseY + 6, 1, x, baseY + 6, rx);
+    g.addColorStop(0, dark ? `rgba(6, 4, 20, ${a})` : `rgba(64, 48, 128, ${a})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = g;
+    c.beginPath(); c.ellipse(x, baseY + 6, rx, ry, 0, 0, Math.PI * 2); c.fill();
+    c.restore();
+  }
+
+  function drawLetter(c, glyph, x, baseY, liftY, sx, sy, rot, alpha, fontSize, dark, sheenX, glowAmt = 0) {
+    if (alpha <= 0.005) return;
+    c.save();
+    c.globalAlpha = clamp(alpha, 0, 1);
+    c.translate(x, baseY - liftY);
+    c.rotate(rot);
+    c.scale(sx, sy);
+    c.font = `800 ${fontSize}px "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif`;
+    c.textAlign = 'center';
+    c.textBaseline = 'alphabetic';
+
+    if (glyph.isCap || glowAmt > 0.01) {
+      const ga = (glyph.isCap ? 0.36 : 0) + glowAmt * 0.65;
+      c.shadowColor = dark ? `rgba(136,108,255,${clamp(ga,0,0.9)})` : `rgba(98,72,204,${clamp(ga*0.55,0,0.55)})`;
+      c.shadowBlur = (glyph.isCap ? 18 : 11) + glowAmt * 16;
+      c.shadowOffsetY = 3;
+    }
+
+    const grad = c.createLinearGradient(0, -fontSize * 0.85, 0, fontSize * 0.08);
+    if (glyph.ch === 'F') {
+      if (dark) { grad.addColorStop(0, '#FFFFFF'); grad.addColorStop(0.55, '#DFD5FF'); grad.addColorStop(1, '#9E84FF'); }
+      else      { grad.addColorStop(0, '#4E38A6'); grad.addColorStop(0.65, '#6B50D6'); grad.addColorStop(1, '#8A70F0'); }
+    } else if (glyph.ch === 'P') {
+      if (dark) { grad.addColorStop(0, '#FFF8EE'); grad.addColorStop(0.50, '#D4C6FF'); grad.addColorStop(1, '#8B6EFF'); }
+      else      { grad.addColorStop(0, '#5843A4'); grad.addColorStop(0.60, '#785DE2'); grad.addColorStop(1, '#A082FF'); }
+    } else {
+      if (dark) { grad.addColorStop(0, '#F8F7FF'); grad.addColorStop(1, '#CAC4E4'); }
+      else      { grad.addColorStop(0, '#232234'); grad.addColorStop(1, '#43405A'); }
+    }
+    c.fillStyle = grad;
+    c.fillText(glyph.ch, 0, 0);
+
+    c.shadowColor = 'transparent'; c.shadowBlur = 0;
+    if (sheenX !== null) {
+      const dist = Math.abs(x - sheenX);
+      if (dist < 95) {
+        const power = Math.pow(1 - dist / 95, 2);
+        c.fillStyle = dark ? `rgba(255,252,255,${power*0.72})` : `rgba(255,255,255,${power*0.65})`;
+        c.fillText(glyph.ch, 0, 0);
+      }
+    }
+    c.lineWidth = 0.9;
+    c.strokeStyle = dark ? `rgba(255,255,255,${glyph.isCap ? 0.34 : 0.14})` : `rgba(255,255,255,${glyph.isCap ? 0.25 : 0.08})`;
+    c.strokeText(glyph.ch, 0, 0);
+    c.restore();
+  }
+
+  function drawImpactRing(c, x, y, dt, maxR, colorRgba, ryRatio = 0.32) {
+    if (dt < 0 || dt > 0.55) return;
+    const p = easeOutCubic(dt / 0.55);
+    c.save();
+    c.strokeStyle = colorRgba.replace('ALPHA', ((1 - p) * 0.75).toFixed(3));
+    c.lineWidth = lerp(2.5, 0.5, p);
+    c.beginPath(); c.ellipse(x, y, lerp(5, maxR, p), lerp(2.5, maxR * ryRatio, p), 0, 0, Math.PI * 2); c.stroke();
+    c.restore();
+  }
+
+  function drawBurstParticles(c, ox, oy, dt, count, spread, seedBase, dark) {
+    if (dt < 0 || dt > 0.85) return;
+    const p = dt / 0.85;
+    for (let i = 0; i < count; i++) {
+      const ang = (Math.PI * 2 * i / count) + (seeded(seedBase + i * 3.1) - 0.5) * 0.45;
+      const spd = spread * (0.45 + 0.75 * seeded(seedBase + i * 7.7));
+      const drag = 1 - Math.exp(-3.4 * dt);
+      const px = ox + Math.cos(ang) * spd * drag;
+      const py = oy + Math.sin(ang) * spd * drag + 85 * dt * dt;
+      const r = (1.8 + 2.8 * seeded(seedBase + i * 11.3)) * (1 - p);
+      const a = Math.pow(1 - p, 1.35) * 0.92;
+      if (r <= 0.2) continue;
+      const hp = i % 3;
+      const col = hp === 0 ? (dark ? `rgba(168,146,255,${a})` : `rgba(104,78,214,${a})`)
+                : (hp === 1 ? `rgba(255,198,112,${a})` : (dark ? `rgba(246,242,255,${a})` : `rgba(148,124,240,${a})`));
+      c.save(); c.fillStyle = col; c.beginPath(); c.arc(px, py, r, 0, Math.PI * 2); c.fill(); c.restore();
+    }
+  }
+
+  function drawFrostedFIcon(c, cx, cy, scale, openP, glowP, dark) {
+    c.save(); c.translate(cx, cy); c.scale(scale, scale);
+    const drawPill = (x, y, w, h, isV) => {
+      if (w < 2 || h < 2) return;
+      const r = Math.min(w, h) / 2;
+      c.save();
+      c.shadowColor = isV ? `rgba(124,94,255,${0.55*glowP})` : (dark ? 'rgba(6,4,20,0.55)' : 'rgba(64,48,128,0.22)');
+      c.shadowBlur = isV ? 22 : 12; c.shadowOffsetY = 5;
+      const g = c.createLinearGradient(x, y, x + w, y + h);
+      if (isV) { g.addColorStop(0, '#967BFF'); g.addColorStop(0.55, '#6B4EE6'); g.addColorStop(1, '#5238BA'); }
+      else if (dark) { g.addColorStop(0, 'rgba(250,247,255,0.96)'); g.addColorStop(1, 'rgba(176,160,238,0.82)'); }
+      else { g.addColorStop(0, '#FFFFFF'); g.addColorStop(1, '#E5DEF8'); }
+      drawRoundRect(c, x, y, w, h, r); c.fillStyle = g; c.fill();
+      c.shadowColor = 'transparent'; c.lineWidth = 1.5;
+      c.strokeStyle = 'rgba(255,255,255,0.62)'; c.stroke();
+      drawRoundRect(c, x + 3, y + 2.5, Math.max(2, w - 6), Math.max(2, h * 0.28), r * 0.5);
+      c.fillStyle = 'rgba(255,255,255,0.26)'; c.fill();
+      c.restore();
+    };
+    drawPill(-32, -42, 22, 84, false);
+    const p1 = clamp(openP * 1.15, 0, 1);
+    if (p1 > 0.02) drawPill(-3, -42, 44 * clamp(easeOutBack(p1), 0, 1.15), 22, false);
+    const p2 = clamp((openP - 0.18) / 0.82, 0, 1);
+    if (p2 > 0.02) drawPill(-3, -12, 32 * clamp(easeOutBack(p2), 0, 1.15), 22, true);
+    c.restore();
+  }
+
+  function drawBg(c, w, h, dark, glowBoost) {
+    if (dark) {
+      const bg = c.createRadialGradient(w * 0.5, h * 0.48, 20, w * 0.5, h * 0.5, h * 0.72);
+      bg.addColorStop(0, '#231C47'); bg.addColorStop(0.55, '#131026'); bg.addColorStop(1, '#0B0917');
+      c.fillStyle = bg; c.fillRect(0, 0, w, h);
+      const aura = c.createRadialGradient(w * 0.5, h * 0.5, 5, w * 0.5, h * 0.5, w * (0.65 + 0.22 * glowBoost));
+      aura.addColorStop(0, `rgba(126,94,255,${0.22 + 0.25 * glowBoost})`);
+      aura.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = aura; c.fillRect(0, 0, w, h);
+    } else {
+      const bg = c.createRadialGradient(w * 0.5, h * 0.44, 20, w * 0.5, h * 0.5, h * 0.75);
+      bg.addColorStop(0, '#FCFAFF'); bg.addColorStop(0.6, '#F4F1FA'); bg.addColorStop(1, '#E8E3F5');
+      c.fillStyle = bg; c.fillRect(0, 0, w, h);
+      const aura = c.createRadialGradient(w * 0.5, h * 0.5, 5, w * 0.5, h * 0.5, w * (0.62 + 0.18 * glowBoost));
+      aura.addColorStop(0, `rgba(124,96,236,${0.08 + 0.16 * glowBoost})`);
+      aura.addColorStop(1, 'rgba(124,96,236,0)');
+      c.fillStyle = aura; c.fillRect(0, 0, w, h);
+    }
+    const ly = h * 0.51;
+    const lg = c.createLinearGradient(w * 0.12, ly, w * 0.88, ly);
+    lg.addColorStop(0, 'rgba(148,128,240,0)');
+    lg.addColorStop(0.5, dark ? 'rgba(164,144,255,0.20)' : 'rgba(104,80,196,0.16)');
+    lg.addColorStop(1, 'rgba(148,128,240,0)');
+    c.fillStyle = lg; c.fillRect(w * 0.12, ly + 8, w * 0.76, 1);
+  }
+
+  function drawTagline(c, w, h, alpha, text, dark) {
+    if (alpha <= 0.01) return;
+    c.save(); c.globalAlpha = clamp(alpha, 0, 1);
+    const pw = 38 * easeOutCubic(alpha);
+    drawRoundRect(c, w / 2 - pw / 2, h * 0.555, pw, 3.5, 2);
+    const ug = c.createLinearGradient(w / 2 - 20, 0, w / 2 + 20, 0);
+    ug.addColorStop(0, '#9B82FF'); ug.addColorStop(1, '#FFB76B');
+    c.fillStyle = ug; c.fill();
+    c.font = '500 13.5px "Microsoft YaHei", "PingFang SC", sans-serif';
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = dark ? 'rgba(218,212,245,0.78)' : 'rgba(72,66,102,0.78)';
+    c.fillText(text, w / 2, h * 0.60 + lerp(10, 0, easeOutCubic(alpha)));
+    c.restore();
+  }
+
+  function evalHopPath(t, hops, finalX) {
+    if (t < hops[0].t0) return { x: hops[0].x0, y: 0, sx: 1, sy: 1, rot: 0, alpha: 0, landedAt: [] };
+    const landedAt = [];
+    for (let i = 0; i < hops.length; i++) {
+      const hp = hops[i];
+      if (t >= hp.t1) landedAt.push({ x: hp.x1, dt: t - hp.t1, big: i === hops.length - 1 });
+      if (t >= hp.t0 && t < hp.t1) {
+        const u = (t - hp.t0) / (hp.t1 - hp.t0);
+        if (u < 0.14) {
+          const c = Math.sin((u / 0.14) * Math.PI);
+          return { x: hp.x0, y: 0, sx: 1 + 0.18 * c, sy: 1 - 0.20 * c, rot: hp.leanSign * 0.06 * c, alpha: i === 0 ? clamp(u / 0.10, 0, 1) : 1, landedAt };
+        }
+        const a = (u - 0.14) / 0.86;
+        const x = lerp(hp.x0, hp.x1, easeInOutCubic(a) * 0.35 + a * 0.65);
+        const y = hp.h * 4 * a * (1 - a);
+        const stretch = Math.abs(1 - 2 * a) * 0.18;
+        return { x, y, sx: 1 - stretch * 0.65, sy: 1 + stretch, rot: hp.leanSign * (0.14 * (1 - 2 * a) + 0.05), alpha: 1, landedAt };
+      }
+      if (i < hops.length - 1 && t >= hp.t1 && t < hops[i + 1].t0) {
+        const dtL = t - hp.t1;
+        const sq = Math.exp(-10 * dtL) * Math.cos(24 * dtL);
+        return { x: hp.x1, y: 0, sx: 1 + 0.22 * sq, sy: 1 - 0.22 * sq, rot: hp.leanSign * 0.04 * Math.exp(-6 * dtL), alpha: 1, landedAt };
+      }
+    }
+    const dt = t - hops[hops.length - 1].t1;
+    const hs = Math.exp(-8.5 * dt) * Math.cos(24 * dt);
+    const dir = hops[0].leanSign;
+    return {
+      x: finalX - dir * 9 * Math.exp(-9.5 * dt) * Math.sin(20 * dt),
+      y: Math.max(0, 6 * Math.exp(-10 * dt) * Math.sin(18 * dt)),
+      sx: 1 - 0.22 * hs, sy: 1 + 0.22 * hs,
+      rot: -dir * 0.12 * Math.exp(-9 * dt) * Math.cos(19 * dt),
+      alpha: 1, landedAt,
+    };
+  }
+
+  function renderHop(c, w, h, t, dark) {
+    const fontSize = 54;
+    const glyphs = layoutWord(c, state.word, fontSize);
+    const cx = w / 2, baseY = h * 0.505, collideT = 1.62;
+    drawBg(c, w, h, dark, t > collideT ? Math.exp(-(t - collideT) * 2.4) : 0);
+
+    const edgeA = prog(t, 0, 0.25) * (1 - prog(t, 1.5, 2.0));
+    if (edgeA > 0.01) { c.save(); c.globalAlpha = edgeA; drawRoundRect(c, w - 6, h * 0.65 - 26, 8, 52, 4); c.fillStyle = '#7A62DA'; c.fill(); c.restore(); }
+
+    const fIdx = 0, pIdx = glyphs.findIndex((g, i) => i > 0 && g.ch === 'P');
+    const fTargetX = cx + glyphs[fIdx].cx;
+    const pTargetX = pIdx >= 0 ? cx + glyphs[pIdx].cx : cx + 22;
+    const midSeamX = pIdx > 0 ? cx + (glyphs[pIdx - 1].cx + glyphs[pIdx].cx) / 2 : cx;
+    const span = w * 0.54;
+
+    const fHops = [
+      { t0: 0.12, t1: 0.46, x0: cx - span, x1: lerp(cx - span, fTargetX, 0.44), h: 52, leanSign: 1 },
+      { t0: 0.46, t1: 0.86, x0: lerp(cx - span, fTargetX, 0.44), x1: lerp(cx - span, fTargetX, 0.80), h: 66, leanSign: 1 },
+      { t0: 1.24, t1: collideT, x0: lerp(cx - span, fTargetX, 0.80), x1: fTargetX, h: 42, leanSign: 1 },
+    ];
+    const pHops = [
+      { t0: 0.20, t1: 0.54, x0: cx + span, x1: lerp(cx + span, pTargetX, 0.40), h: 48, leanSign: -1 },
+      { t0: 0.54, t1: 0.95, x0: lerp(cx + span, pTargetX, 0.40), x1: lerp(cx + span, pTargetX, 0.78), h: 74, leanSign: -1 },
+      { t0: 1.26, t1: collideT, x0: lerp(cx + span, pTargetX, 0.78), x1: pTargetX, h: 46, leanSign: -1 },
+    ];
+    const fPose = evalHopPath(t, fHops, fTargetX);
+    const pPose = evalHopPath(t, pHops, pTargetX);
+
+    [...fPose.landedAt, ...pPose.landedAt].forEach((ld, k) => {
+      if (!ld.big) {
+        drawImpactRing(c, ld.x, baseY + 5, ld.dt, 28, dark ? 'rgba(176,154,255,ALPHA)' : 'rgba(108,82,216,ALPHA)');
+        drawBurstParticles(c, ld.x, baseY + 2, ld.dt, 5, 24, 10 + k * 19, dark);
+      }
+    });
+    if (t >= collideT) {
+      const dtC = t - collideT;
+      drawImpactRing(c, midSeamX, baseY - fontSize * 0.34, dtC, 96, dark ? 'rgba(154,126,255,ALPHA)' : 'rgba(104,76,220,ALPHA)', 0.92);
+      drawImpactRing(c, midSeamX, baseY - fontSize * 0.34, dtC - 0.06, 68, 'rgba(255,196,112,ALPHA)', 0.92);
+      drawBurstParticles(c, midSeamX, baseY - fontSize * 0.35, dtC, 20, 96, 777, dark);
+    }
+
+    const sheenX = (t >= 2.00 && t <= 2.82) ? lerp(cx - 170, cx + 170, easeInOutCubic(prog(t, 2.00, 2.82))) : null;
+    const dropOrder = [];
+    glyphs.forEach((g, i) => { if (i !== fIdx && i !== pIdx) dropOrder.push(i); });
+
+    glyphs.forEach((g, i) => {
+      if (i === fIdx) drawFloorShadow(c, fPose.x, baseY, g.w, fPose.y, fPose.alpha, dark);
+      else if (i === pIdx) drawFloorShadow(c, pPose.x, baseY, g.w, pPose.y, pPose.alpha, dark);
+      else {
+        const ord = dropOrder.indexOf(i), ds = 0.62 + ord * 0.095, de = ds + 0.44;
+        if (t >= ds) {
+          const u = clamp((t - ds) / (de - ds), 0, 1);
+          const lift = u < 1 ? (1 - u * u) * 240 : Math.max(0, 16 * Math.exp(-(t - de) * 9) * Math.sin((t - de) * 18));
+          const pre = (i < pIdx ? -10 : 10) * (1 - clamp((t - collideT) / 0.18, 0, 1));
+          drawFloorShadow(c, cx + g.cx + pre, baseY, g.w, lift, clamp(u * 2, 0, 1), dark);
+        }
+      }
+    });
+
+    glyphs.forEach((g, i) => {
+      if (i === fIdx || i === pIdx) return;
+      const ord = dropOrder.indexOf(i), ds = 0.62 + ord * 0.095, de = ds + 0.44;
+      if (t < ds) return;
+      let lift = 0, sx = 1, sy = 1, rot = 0, alpha = 1;
+      const sideSign = (pIdx > 0 && i < pIdx) ? -1 : 1;
+      let offsetX = sideSign * 11 * (1 - easeOutCubic(prog(t, collideT - 0.06, collideT + 0.14)));
+
+      if (t < de) {
+        const u = (t - ds) / (de - ds);
+        lift = (1 - u * u) * 240; sx = lerp(0.86, 0.80, u); sy = lerp(1.14, 1.24, u);
+        rot = ((ord % 2 === 0 ? 1 : -1) * 0.14) * (1 - u); alpha = clamp(u * 2.5, 0, 1);
+        c.save();
+        const tx = cx + g.cx + offsetX, ty = baseY - lift - fontSize * 0.45;
+        const tg = c.createLinearGradient(tx, ty - 48, tx, ty + 6);
+        tg.addColorStop(0, 'rgba(156,134,255,0)');
+        tg.addColorStop(1, dark ? `rgba(170,152,255,${0.28*u})` : `rgba(116,92,214,${0.20*u})`);
+        c.strokeStyle = tg; c.lineWidth = 2.6; c.lineCap = 'round';
+        c.beginPath(); c.moveTo(tx, ty - 48); c.lineTo(tx, ty); c.stroke(); c.restore();
+      } else {
+        const dtL = t - de, sq = Math.exp(-9.5 * dtL) * Math.cos(22 * dtL);
+        sx = 1 + 0.24 * sq; sy = 1 - 0.24 * sq;
+        lift = Math.max(0, 14 * Math.exp(-9.5 * dtL) * Math.sin(17 * dtL));
+        if (dtL < 0.45) drawImpactRing(c, cx + g.cx + offsetX, baseY + 4, dtL, 18, dark ? 'rgba(182,166,255,ALPHA)' : 'rgba(104,80,210,ALPHA)');
+      }
+
+      let glowAmt = 0;
+      if (t >= collideT) {
+        const dtW = t - collideT - Math.abs(i - (pIdx > 0 ? pIdx - 0.5 : 3)) * 0.032;
+        if (dtW > 0) {
+          offsetX += sideSign * 9 * dampedWave(dtW, 20, 7.2);
+          lift += Math.max(0, 13 * Math.exp(-7.5 * dtW) * Math.sin(15 * dtW));
+          sx *= (1 - 0.11 * Math.exp(-8 * dtW) * Math.cos(20 * dtW));
+          sy *= (1 + 0.11 * Math.exp(-8 * dtW) * Math.cos(20 * dtW));
+          glowAmt = Math.exp(-dtW * 4.5);
+        }
+      }
+      drawLetter(c, g, cx + g.cx + offsetX, baseY, lift, sx, sy, rot, alpha, fontSize, dark, sheenX, glowAmt);
+    });
+
+    const cg = t >= collideT ? Math.exp(-(t - collideT) * 3.0) : 0;
+    drawLetter(c, glyphs[fIdx], fPose.x, baseY, fPose.y, fPose.sx, fPose.sy, fPose.rot, fPose.alpha, fontSize, dark, sheenX, cg);
+    if (pIdx >= 0) drawLetter(c, glyphs[pIdx], pPose.x, baseY, pPose.y, pPose.sx, pPose.sy, pPose.rot, pPose.alpha, fontSize, dark, sheenX, cg);
+    drawTagline(c, w, h, prog(t, 2.15, 2.75), '一划即用 · 无需切屏', dark);
+    phaseLabel.textContent = '阶段：' + (t < 0.7 ? 'F/P 蹦跳进场' : (t < 1.55 ? '字母天降汇合' : (t < 2.1 ? '中心碰撞归位' : '琉璃扫光定格')));
+  }
+
+  function renderMorph(c, w, h, t, dark) {
+    const fontSize = 54, glyphs = layoutWord(c, state.word, fontSize);
+    const cx = w / 2, baseY = h * 0.505;
+    const unfoldP = easeInOutCubic(prog(t, 1.32, 1.98));
+    drawBg(c, w, h, dark, Math.sin(prog(t, 0.75, 1.95) * Math.PI) * 0.75);
+
+    const glideP = easeInOutCubic(prog(t, 0.16, 0.68));
+    const iconCenterX = lerp(w - 10, cx, glideP);
+    const fTargetX = cx + glyphs[0].cx;
+    const finalIconX = lerp(iconCenterX, fTargetX - 2, unfoldP);
+    const iconY = h * 0.478;
+
+    if (t > 0.16 && t < 0.76) {
+      const trA = Math.sin(prog(t, 0.16, 0.76) * Math.PI) * 0.55;
+      const tg = c.createLinearGradient(iconCenterX, iconY, w, iconY);
+      tg.addColorStop(0, `rgba(142,114,255,${trA})`); tg.addColorStop(1, 'rgba(142,114,255,0)');
+      c.fillStyle = tg; drawRoundRect(c, iconCenterX, iconY - 20, w - iconCenterX, 40, 20); c.fill();
+    }
+
+    const openP = prog(t, 0.66, 1.22), fadeType = prog(t, 1.32, 1.64);
+    const iconScale = lerp(0.50, 0.84, easeOutBack(clamp(glideP, 0, 1))) * lerp(1.0, 0.74, fadeType);
+    if (fadeType < 0.99) {
+      c.save(); c.globalAlpha = 1 - fadeType;
+      drawFrostedFIcon(c, finalIconX, iconY, iconScale, openP, 0.7 + 0.3 * Math.sin(t * 5), dark);
+      c.restore();
+    }
+
+    const curtainA = Math.sin(prog(t, 1.34, 1.98) * Math.PI);
+    const revealEdgeX = fTargetX + glyphs[0].w * 0.56;
+    if (curtainA > 0.01) {
+      const seamX = lerp(cx + 10, revealEdgeX, unfoldP);
+      const cg = c.createLinearGradient(seamX, baseY - fontSize, seamX, baseY + 12);
+      cg.addColorStop(0, 'rgba(156,132,255,0)'); cg.addColorStop(0.5, `rgba(166,142,255,${curtainA*0.85})`); cg.addColorStop(1, 'rgba(156,132,255,0)');
+      c.fillStyle = cg; c.fillRect(seamX - 2, baseY - fontSize, 4, fontSize + 12);
+    }
+
+    const sheenX = (t >= 1.98 && t <= 2.68) ? lerp(cx - 170, cx + 170, easeInOutCubic(prog(t, 1.98, 2.68))) : null;
+    glyphs.forEach((g, i) => {
+      if (i === 0) {
+        if (fadeType > 0.01) {
+          drawFloorShadow(c, fTargetX, baseY, g.w, 0, fadeType, dark);
+          drawLetter(c, g, fTargetX, baseY, 0, lerp(1.08, 1, fadeType), lerp(0.94, 1, fadeType), 0, fadeType, fontSize, dark, sheenX, (1 - fadeType) * 0.8);
+        }
+        return;
+      }
+      const st = 1.44 + (i - 1) * 0.055;
+      if (t < st) return;
+      const dt = t - st, sp = spring(dt, 16, 6.8), a = clamp(dt / 0.14, 0, 1);
+      const x = lerp(revealEdgeX + 6, cx + g.cx, clamp(sp, 0, 1.04));
+      const lift = Math.max(0, 10 * Math.exp(-7 * dt) * Math.sin(13 * dt));
+      drawFloorShadow(c, x, baseY, g.w, lift, a, dark);
+      drawLetter(c, g, x, baseY, lift, lerp(0.84, 1, clamp(sp, 0, 1)), lerp(1.12, 1, clamp(sp, 0, 1)), 0, a, fontSize, dark, sheenX, Math.exp(-dt * 5));
+    });
+    drawTagline(c, w, h, prog(t, 1.98, 2.55), '跨应用贴边快捷工具箱', dark);
+    phaseLabel.textContent = '阶段：' + (t < 0.7 ? '贴边细条呼出' : (t < 1.32 ? '琉璃构字展开' : (t < 2.0 ? '轻推拉出品牌词' : '晶莹扫光定格')));
+  }
+
+  function renderMagnet(c, w, h, t, dark) {
+    const fontSize = 54, glyphs = layoutWord(c, state.word, fontSize);
+    const cx = w / 2, baseY = h * 0.505, snapT = 1.52;
+    const pIdx = Math.max(3, glyphs.findIndex((g, i) => i > 0 && g.ch === 'P'));
+    drawBg(c, w, h, dark, t >= snapT ? Math.exp(-(t - snapT) * 2.5) : prog(t, 0.9, snapT) * 0.45);
+
+    const lg = glyphs.slice(0, pIdx), rg = glyphs.slice(pIdx);
+    const l0 = lg[0].cx - lg[0].w / 2, l1 = lg[lg.length - 1].cx + lg[lg.length - 1].w / 2;
+    const r0 = rg[0].cx - rg[0].w / 2, r1 = rg[rg.length - 1].cx + rg[rg.length - 1].w / 2;
+    const seamX = cx + (l1 + r0) / 2;
+
+    let sepL = 0, sepR = 0, liftL = 0, liftR = 0, tiltL = 0, tiltR = 0, cardA = 1;
+    if (t < snapT) {
+      const fIn = easeOutCubic(prog(t, 0.05, 0.92)), mag = Math.pow(prog(t, 0.92, snapT), 2.4);
+      sepL = lerp(-120, -24, fIn) * (1 - mag); sepR = lerp(120, 24, fIn) * (1 - mag);
+      liftL = lerp(46, 6, fIn) * (1 - mag) + Math.sin(t * 4) * 3 * (1 - mag);
+      liftR = lerp(-36, -5, fIn) * (1 - mag) + Math.cos(t * 4) * 3 * (1 - mag);
+      tiltL = lerp(-0.10, -0.025, fIn) * (1 - mag); tiltR = lerp(0.10, 0.025, fIn) * (1 - mag);
+      cardA = clamp(fIn * 1.4, 0, 1);
+    } else { cardA = clamp(1 - (t - snapT) / 0.36, 0, 1); }
+
+    if (t > 0.85 && t < snapT) {
+      const mP = prog(t, 0.85, snapT), xA = cx + l1 + sepL + 10, xB = cx + r0 + sepR - 10, my = baseY - fontSize * 0.34;
+      c.save();
+      const mg = c.createLinearGradient(xA, my, xB, my);
+      mg.addColorStop(0, `rgba(146,120,255,${mP*0.9})`); mg.addColorStop(0.5, `rgba(255,206,124,${mP})`); mg.addColorStop(1, `rgba(146,120,255,${mP*0.9})`);
+      c.strokeStyle = mg; c.lineWidth = 2 + mP * 2;
+      c.beginPath(); c.moveTo(xA, my); c.quadraticCurveTo((xA + xB) / 2, my - Math.sin(t * 28) * 9 * (1 - mP), xB, my); c.stroke(); c.restore();
+    }
+
+    if (cardA > 0.01) {
+      const padX = 12, padTop = fontSize * 0.92, padBot = 14;
+      const drawB = (x0, x1, dx, dy, rot, tag) => {
+        const bw = (x1 - x0) + padX * 2, bh = padTop + padBot;
+        c.save(); c.globalAlpha = cardA; c.translate(cx + x0 - padX + dx + bw / 2, baseY - padTop + dy + bh / 2); c.rotate(rot);
+        drawRoundRect(c, -bw / 2, -bh / 2, bw, bh, 16);
+        c.fillStyle = dark ? 'rgba(130,108,240,0.14)' : 'rgba(255,255,255,0.75)'; c.fill();
+        c.lineWidth = 1.5; c.strokeStyle = dark ? `rgba(176,154,255,${t>0.95&&t<snapT?0.85:0.36})` : `rgba(104,78,210,${t>0.95&&t<snapT?0.85:0.36})`; c.stroke();
+        c.font = '700 10px "Microsoft YaHei", sans-serif';
+        c.fillStyle = dark ? 'rgba(202,188,255,0.82)' : 'rgba(88,67,164,0.85)';
+        c.fillText(tag, -bw / 2 + 8, -bh / 2 + 14); c.restore();
+      };
+      drawB(l0, l1, sepL, -liftL, tiltL, '一、'); drawB(r0, r1, sepR, -liftR, tiltR, '二、');
+    }
+
+    if (t >= snapT) {
+      drawImpactRing(c, seamX, baseY - fontSize * 0.35, t - snapT, 102, dark ? 'rgba(160,136,255,ALPHA)' : 'rgba(104,76,220,ALPHA)', 0.9);
+      drawBurstParticles(c, seamX, baseY - fontSize * 0.35, t - snapT, 22, 100, 909, dark);
+    }
+
+    const orbCols = ['#FFB347', '#8E74FF', '#3AD6A0'], orbA = prog(t, 0.2, 0.6) * (1 - prog(t, 2.35, 2.8));
+    if (orbA > 0.01) {
+      orbCols.forEach((col, k) => {
+        const ang = t * 2.4 + k * (Math.PI * 2 / 3);
+        const rad = t < snapT ? lerp(104, 62, prog(t, 0.2, snapT)) : lerp(62, 14, easeOutCubic(prog(t, snapT, 2.4)));
+        c.save(); c.globalAlpha = orbA * 0.88; c.shadowColor = col; c.shadowBlur = 10; c.fillStyle = col;
+        c.beginPath(); c.arc(cx + Math.cos(ang) * rad * 1.35, (baseY - fontSize * 0.35) + Math.sin(ang) * rad * 0.52, 3.8, 0, Math.PI * 2); c.fill(); c.restore();
+      });
+    }
+
+    const sheenX = (t >= 1.98 && t <= 2.75) ? lerp(cx - 170, cx + 170, easeInOutCubic(prog(t, 1.98, 2.75))) : null;
+    glyphs.forEach((g, i) => {
+      const isL = i < pIdx;
+      let dx = isL ? sepL : sepR, lift = isL ? liftL : liftR, rot = isL ? tiltL : tiltR, sx = 1, sy = 1, glow = 0;
+      const a = clamp(prog(t, 0.06, 0.45), 0, 1);
+      if (t >= snapT) {
+        const dtW = t - snapT - Math.abs(i - (pIdx - 0.5)) * 0.03;
+        if (dtW > 0) {
+          dx += (isL ? -1 : 1) * 8 * dampedWave(dtW, 21, 7.2);
+          lift = Math.max(0, 12 * Math.exp(-7 * dtW) * Math.sin(15 * dtW));
+          const sq = Math.exp(-8.5 * dtW) * Math.cos(22 * dtW);
+          sx = 1 - 0.16 * sq; sy = 1 + 0.16 * sq; glow = Math.exp(-dtW * 3.8);
+        }
+      }
+      drawFloorShadow(c, cx + g.cx + dx, baseY, g.w, Math.max(0, lift), a, dark);
+      drawLetter(c, g, cx + g.cx + dx, baseY, lift, sx, sy, rot, a, fontSize, dark, sheenX, glow);
+    });
+    drawTagline(c, w, h, prog(t, 2.02, 2.60), '多浮窗磁吸并发 · 一划即达', dark);
+    phaseLabel.textContent = '阶段：' + (t < 0.92 ? '双浮块入场' : (t < 1.52 ? '磁吸高亮拉近' : (t < 2.05 ? '磁吸碰撞融合' : '晶莹扫光定格')));
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const rect = canvas.getBoundingClientRect();
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function syncUI() {
+    conceptBtns.forEach(b => b.classList.toggle('active', b.dataset.mode === state.mode));
+    btnPause.textContent = state.playing ? '⏸ 暂停' : '▶ 播放';
+    btnSpeed.textContent = `速度：${state.speed}×`;
+    btnTheme.textContent = state.dark ? '主题：深色琉璃' : '主题：浅色瓷白';
+    btnSfx.textContent = state.sfx ? '触感音效：开' : '触感音效：关';
+    btnSfx.classList.toggle('on', state.sfx);
+    btnHomeSim.textContent = state.simHome ? '衔接首页：开' : '衔接首页：关';
+    btnHomeSim.classList.toggle('on', state.simHome);
+    btnWord.textContent = `文字拼写：${state.word}（点此切换 ${state.word === 'ForPhone' ? 'ForPhon' : 'ForPhone'}）`;
+  }
+
+  function draw() {
+    const rect = canvas.getBoundingClientRect();
+    const w = rect.width, h = rect.height;
+    const dur = DURATIONS[state.mode];
+
+    // Check if we're in simulated home transition after splash ends
+    const showHome = state.simHome && state.t >= dur && state.holdTimer >= 0.45;
+    homeSim.classList.toggle('visible', showHome);
+    canvas.style.transition = showHome ? 'opacity 380ms ease-out' : 'none';
+    canvas.style.opacity = showHome ? '0' : '1';
+
+    const lightBars = showHome || !state.dark;
+    statusBar.style.color = lightBars ? '#232430' : '#F4F2FC';
+    homePill.style.background = lightBars ? 'rgba(32,33,44,0.28)' : 'rgba(255,255,255,0.28)';
+
+    if (!showHome) {
+      if (state.mode === 'hop') renderHop(ctx, w, h, state.t, state.dark);
+      else if (state.mode === 'morph') renderMorph(ctx, w, h, state.t, state.dark);
+      else renderMagnet(ctx, w, h, state.t, state.dark);
+    }
+    scrubber.value = Math.round((state.t / dur) * 1000);
+    timeReadout.textContent = `${state.t.toFixed(2)} / ${dur.toFixed(2)}s`;
+  }
+
+  function tick(ts) {
+    if (state.lastTs === null) state.lastTs = ts;
+    const dt = Math.min(0.05, (ts - state.lastTs) / 1000);
+    state.lastTs = ts;
+    if (state.playing) {
+      const dur = DURATIONS[state.mode];
+      const prevT = state.t;
+      if (state.t < dur) {
+        state.t = Math.min(dur, state.t + dt * state.speed);
+        triggerAudioCues(prevT, state.t);
+        state.holdTimer = 0;
+      } else {
+        state.holdTimer += dt;
+        const holdMax = state.simHome ? 2.2 : 1.1;
+        if (state.holdTimer >= holdMax) { state.t = 0; state.holdTimer = 0; }
+      }
+    }
+    draw();
+    requestAnimationFrame(tick);
+  }
+
+  function replay() {
+    if (state.sfx) ensureAudio();
+    state.t = 0; state.holdTimer = 0; state.playing = true;
+    syncUI();
+  }
+
+  conceptBtns.forEach(b => b.addEventListener('click', () => { state.mode = b.dataset.mode; replay(); }));
+  btnReplay.addEventListener('click', replay);
+  canvas.addEventListener('click', replay);
+  btnPause.addEventListener('click', () => { state.playing = !state.playing; if (state.playing && state.t >= DURATIONS[state.mode]) state.t = 0; syncUI(); });
+  btnSpeed.addEventListener('click', () => { const s = [1.0, 0.5, 0.25]; state.speed = s[(s.indexOf(state.speed) + 1) % s.length]; syncUI(); });
+  btnTheme.addEventListener('click', () => { state.dark = !state.dark; syncUI(); draw(); });
+  btnSfx.addEventListener('click', () => { state.sfx = !state.sfx; if (state.sfx) ensureAudio(); syncUI(); });
+  btnHomeSim.addEventListener('click', () => { state.simHome = !state.simHome; state.holdTimer = 0; syncUI(); draw(); });
+  btnWord.addEventListener('click', () => { state.word = state.word === 'ForPhone' ? 'ForPhon' : 'ForPhone'; replay(); });
+  scrubber.addEventListener('input', () => { state.playing = false; state.holdTimer = 0; state.t = (Number(scrubber.value) / 1000) * DURATIONS[state.mode]; syncUI(); draw(); });
+
+  window.addEventListener('resize', () => { resize(); draw(); });
+  resize(); syncUI(); requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

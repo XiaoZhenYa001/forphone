@@ -20,12 +20,26 @@ import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import androidx.core.animation.doOnEnd
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/**
+ * Event bus delivering one-shot captured screen frames from LightService to ReferenceCropActivity.
+ */
+internal object ScreenCaptureBus {
+    private val _results = MutableSharedFlow<Bitmap?>(extraBufferCapacity = 1)
+    val results = _results.asSharedFlow()
+
+    fun publish(bitmap: Bitmap?) {
+        _results.tryEmit(bitmap)
+    }
+}
 
 /**
  * In-process holder for the single active floating reference image and its source crop context.
@@ -104,6 +118,12 @@ internal class ReferenceOverlay(
 
     private var exitAnim: ValueAnimator? = null
 
+    fun setTemporarilyHidden(hidden: Boolean) {
+        if (root.isAttachedToWindow) {
+            root.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+        }
+    }
+
     fun sync(bitmap: Bitmap?) {
         if (bitmap == null) {
             remove()
@@ -146,6 +166,7 @@ internal class ReferenceOverlay(
         clampWindowPosition(startX, startY, params.width, params.height)
 
         if (!root.isAttachedToWindow) {
+            root.visibility = View.VISIBLE
             card.alpha = 0f
             card.scaleX = 0.93f
             card.scaleY = 0.93f
@@ -158,6 +179,7 @@ internal class ReferenceOverlay(
                 .setInterpolator(glide)
                 .start()
         } else {
+            root.visibility = View.VISIBLE
             card.alpha = 1f
             card.scaleX = 1f
             card.scaleY = 1f
@@ -255,13 +277,6 @@ internal class ReferenceOverlay(
         }
     }
 
-    /**
-     * Contact-rebased multi-touch container:
-     * - Tapping top-right badge closes in 1 tap.
-     * - 1 finger drags smoothly anywhere on screen.
-     * - 2 fingers pinch-zoom around their midpoint while preserving aspect ratio.
-     * - Lifting 1 of 2 fingers seamlessly rebases so the remaining finger continues dragging without jumping.
-     */
     private inner class FloatingTouchContainer(context: Context) : FrameLayout(context) {
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
         private val contacts = LinkedHashMap<Int, PointF>()

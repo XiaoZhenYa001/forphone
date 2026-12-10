@@ -12,6 +12,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,6 +49,7 @@ internal val Lavender = Color(0xFFEDE9F6)
 internal val Line = Color(0xFFE7E5EE)
 internal val Emerald = Color(0xFF237A5B)
 internal val WarmTint = Color(0xFFFFF0D8)
+internal val CoolTint = Color(0xFFE8EEFC)
 
 internal enum class Destination(val title: String) {
     Tools("我的工具"),
@@ -54,13 +57,14 @@ internal enum class Destination(val title: String) {
     Extensions("扩展"),
     Timer("屏幕常亮"),
     Reference("悬浮参考图"),
+    Snippets("分段浮块"),
     Layout("侧边栏"),
     Settings("设置")
 }
 
 internal val PrimaryTabs = listOf(Destination.Tools, Destination.Devices, Destination.Extensions)
 
-internal enum class EdgeAction { KeepAwake, ReferenceImage }
+internal enum class EdgeAction { KeepAwake, ReferenceImage, SnippetBlocks }
 internal data class ToolItem(
     val name: String,
     val detail: String,
@@ -70,9 +74,10 @@ internal data class ToolItem(
     val edge: EdgeAction? = null
 )
 
-private val quickTools = listOf(
+internal val quickTools = listOf(
     ToolItem("屏幕常亮", "按需设定亮屏时长", R.drawable.design_sun, WarmTint, Destination.Timer, EdgeAction.KeepAwake),
-    ToolItem("悬浮参考图", "框选截图局部贴在屏幕上", R.drawable.ic_crop, Color(0xFFECE7F9), Destination.Reference, EdgeAction.ReferenceImage),
+    ToolItem("悬浮参考图", "抓屏或选图框选贴在屏幕上", R.drawable.ic_crop, Color(0xFFECE7F9), Destination.Reference, EdgeAction.ReferenceImage),
+    ToolItem("分段浮块", "空白输入与拖拽合并自动编号", R.drawable.ic_snippet, CoolTint, Destination.Snippets, EdgeAction.SnippetBlocks),
     ToolItem("跨设备发送", "暂未开放", R.drawable.design_send, Color(0xFFE7EFFC), null)
 )
 internal val sidebarTools = quickTools.filter { it.edge != null }
@@ -136,6 +141,49 @@ internal fun rememberRemainingMs(deadline: Long): Long {
         }
     }
     return leftMs
+}
+
+/**
+ * Reusable per-tool preference card letting the user decide inside each tool
+ * whether that tool appears in the edge sidebar.
+ */
+@Composable
+internal fun ToolSidebarToggleCard(
+    shownInSidebar: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .tile(16)
+            .border(1.dp, Color(0xFFECEAF3), RoundedCornerShape(16.dp))
+            .tactileClickable(
+                scaleDown = 0.985f,
+                role = Role.Switch,
+                haptic = HapticKind.Tick
+            ) { onToggle(!shownInSidebar) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Copy("在侧边栏中显示", 15, 20, weight = FontWeight.Medium)
+            Spacer(Modifier.height(2.dp))
+            Copy(
+                text = if (shownInSidebar) "已加入侧边栏工具列，可跨应用随时呼出" else "已从侧边栏隐藏，仍可在本页直接使用",
+                size = 12,
+                line = 16,
+                color = Secondary
+            )
+        }
+        Switch(
+            checked = shownInSidebar,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Purple
+            )
+        )
+    }
 }
 
 @Composable
@@ -261,7 +309,7 @@ internal fun PageScrollColumn(
                     Column {
                         Copy(page.title, 28, 36, weight = FontWeight.Bold)
                         Spacer(Modifier.height(2.dp))
-                        Copy("贴边快捷操作、常亮与悬浮参考图", 12, 16, Secondary)
+                        Copy("跨应用常亮、抓屏贴图与分段浮块", 12, 16, Secondary)
                     }
                     Box(
                         Modifier
@@ -372,17 +420,24 @@ internal fun ToolsHome(
     enabled: Boolean,
     left: Boolean,
     edgeOffset: Float,
+    enabledSidebarActions: Set<EdgeAction>,
     deadline: Long,
     totalMs: Long,
     defaultTime: Int,
     hasReference: Boolean,
+    snippetCount: Int,
+    snippetsVisible: Boolean,
     onToggleSidebar: (Boolean) -> Unit,
     onChangeLeft: (Boolean) -> Unit,
     onQuickStart: (Int) -> Unit,
     onQuickExtend: (Int) -> Unit,
     onQuickStop: () -> Unit,
+    onCaptureScreen: () -> Unit,
     onPickReference: () -> Unit,
     onCloseReference: () -> Unit,
+    onSpawnSnippet: () -> Unit,
+    onAddAnotherSnippet: () -> Unit,
+    onHideSnippets: () -> Unit,
     open: (Destination) -> Unit
 ) {
     val remainingMs = rememberRemainingMs(deadline)
@@ -394,8 +449,10 @@ internal fun ToolsHome(
         enabled = enabled,
         left = left,
         edgeOffset = edgeOffset,
+        enabledSidebarActions = enabledSidebarActions,
         active = active,
         hasReference = hasReference,
+        hasSnippets = snippetsVisible && snippetCount > 0,
         onToggleSidebar = onToggleSidebar,
         onChangeLeft = onChangeLeft,
         onClick = { open(Destination.Layout) }
@@ -423,8 +480,18 @@ internal fun ToolsHome(
                     tool = tool,
                     hasReference = hasReference,
                     onOpen = { open(Destination.Reference) },
+                    onCaptureScreen = onCaptureScreen,
                     onPick = onPickReference,
                     onClose = onCloseReference
+                )
+                Destination.Snippets -> SnippetToolRow(
+                    tool = tool,
+                    snippetCount = snippetCount,
+                    snippetsVisible = snippetsVisible,
+                    onOpen = { open(Destination.Snippets) },
+                    onSpawn = onSpawnSnippet,
+                    onAddMore = onAddAnotherSnippet,
+                    onHide = onHideSnippets
                 )
                 else -> ItemRow(
                     title = tool.name,
@@ -540,6 +607,7 @@ private fun ReferenceToolRow(
     tool: ToolItem,
     hasReference: Boolean,
     onOpen: () -> Unit,
+    onCaptureScreen: () -> Unit,
     onPick: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -575,39 +643,125 @@ private fun ReferenceToolRow(
             }
             Spacer(Modifier.height(3.dp))
             Copy(
-                text = if (hasReference) "单指拖动、双指缩放 · 点按管理" else "支持相册/截图分享到 ForPhone",
+                text = if (hasReference) "单指拖动、双指缩放 · 点按管理" else "实时抓屏框选（不存相册）或选图贴屏",
                 size = 12,
                 line = 16,
                 color = Secondary
             )
         }
-        if (hasReference) {
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .tile(9, PurpleSoft)
-                        .tactileClickable(scaleDown = 0.92f, haptic = HapticKind.Tap, onClick = onPick)
-                        .padding(horizontal = 9.dp, vertical = 7.dp)
-                ) {
-                    Copy("换图", 12, 15, Purple, FontWeight.Medium)
-                }
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .tile(9, PurpleSoft)
+                    .tactileClickable(scaleDown = 0.92f, haptic = HapticKind.Confirm, onClick = onCaptureScreen)
+                    .padding(horizontal = 9.dp, vertical = 7.dp)
+            ) {
+                Copy("抓屏", 12, 15, Purple, FontWeight.SemiBold)
+            }
+            if (hasReference) {
                 Box(
                     Modifier
                         .tile(9, Color(0xFF3E3159))
                         .tactileClickable(scaleDown = 0.92f, highlightColor = Color.White, haptic = HapticKind.Stop, onClick = onClose)
-                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .padding(horizontal = 9.dp, vertical = 7.dp)
                 ) {
                     Copy("关闭", 12, 15, Color.White, FontWeight.Medium)
+                }
+            } else {
+                Box(
+                    Modifier
+                        .tile(9, PageColor)
+                        .tactileClickable(scaleDown = 0.92f, haptic = HapticKind.Tap, onClick = onPick)
+                        .padding(horizontal = 9.dp, vertical = 7.dp)
+                ) {
+                    Copy("选图", 12, 15, Ink, FontWeight.Medium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SnippetToolRow(
+    tool: ToolItem,
+    snippetCount: Int,
+    snippetsVisible: Boolean,
+    onOpen: () -> Unit,
+    onSpawn: () -> Unit,
+    onAddMore: () -> Unit,
+    onHide: () -> Unit
+) {
+    val active = snippetsVisible && snippetCount > 0
+    val rowBg by animateColorAsState(
+        targetValue = if (active) Color(0xFFFAF8FF) else Color.White,
+        animationSpec = tween(220),
+        label = "snippetRowBg"
+    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .tactileClickable(scaleDown = 0.98f, haptic = HapticKind.Tap, onClick = onOpen)
+            .heightIn(min = 66.dp)
+            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(40.dp).tile(13, if (active) Color(0xFFDDE7FC) else tool.tint),
+            contentAlignment = Alignment.Center
+        ) {
+            Glyph(tool.icon, Modifier.size(21.dp))
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Copy(tool.name, 15, 20, Ink, FontWeight.SemiBold)
+                if (active) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.tile(6, PurpleSoft).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                        Copy("${snippetCount} 块悬浮", 10, 13, Purple, FontWeight.SemiBold)
+                    }
+                } else if (snippetCount > 0) {
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.tile(6, PageColor).padding(horizontal = 6.dp, vertical = 2.dp)) {
+                        Copy("已暂存 $snippetCount 块", 10, 13, Secondary, FontWeight.Medium)
+                    }
+                }
+            }
+            Spacer(Modifier.height(3.dp))
+            Copy(
+                text = if (active) "点 + 增建，拖入目标块自动编为一、二、三、" else tool.detail,
+                size = 12,
+                line = 16,
+                color = Secondary
+            )
+        }
+        if (active) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .tile(9, PurpleSoft)
+                        .tactileClickable(scaleDown = 0.92f, haptic = HapticKind.Confirm, onClick = onAddMore)
+                        .padding(horizontal = 9.dp, vertical = 7.dp)
+                ) {
+                    Copy("+1块", 12, 15, Purple, FontWeight.SemiBold)
+                }
+                Box(
+                    Modifier
+                        .tile(9, Color(0xFF3E3159))
+                        .tactileClickable(scaleDown = 0.92f, highlightColor = Color.White, haptic = HapticKind.Tap, onClick = onHide)
+                        .padding(horizontal = 9.dp, vertical = 7.dp)
+                ) {
+                    Copy("收起", 12, 15, Color.White, FontWeight.Medium)
                 }
             }
         } else {
             Box(
                 Modifier
                     .tile(10, PurpleSoft)
-                    .tactileClickable(scaleDown = 0.93f, haptic = HapticKind.Confirm, onClick = onPick)
+                    .tactileClickable(scaleDown = 0.93f, haptic = HapticKind.Confirm, onClick = onSpawn)
                     .padding(horizontal = 11.dp, vertical = 7.dp)
             ) {
-                Copy("选图贴屏", 12, 16, Purple, FontWeight.SemiBold)
+                Copy(if (snippetCount > 0) "恢复浮块" else "新建浮块", 12, 16, Purple, FontWeight.SemiBold)
             }
         }
     }
@@ -657,8 +811,10 @@ internal fun PreviewCard(
     enabled: Boolean,
     left: Boolean,
     edgeOffset: Float = DEFAULT_EDGE_OFFSET_Y,
+    enabledSidebarActions: Set<EdgeAction> = EdgeAction.entries.toSet(),
     active: Boolean = false,
     hasReference: Boolean = false,
+    hasSnippets: Boolean = false,
     onToggleSidebar: ((Boolean) -> Unit)? = null,
     onChangeLeft: ((Boolean) -> Unit)? = null,
     onClick: (() -> Unit)? = null
@@ -728,7 +884,7 @@ internal fun PreviewCard(
             Row(verticalAlignment = Alignment.Bottom) {
                 Copy("侧边栏", 22, 28, weight = FontWeight.Bold)
                 Spacer(Modifier.width(8.dp))
-                Copy("${sidebarTools.size} 个快捷工具", 12, 18, Secondary)
+                Copy("${enabledSidebarActions.size} 个启用工具", 12, 18, Secondary)
             }
             Spacer(Modifier.height(10.dp))
             Row(
@@ -759,8 +915,10 @@ internal fun PreviewCard(
                 enabled = enabled,
                 left = left,
                 edgeOffset = edgeOffset,
+                enabledSidebarActions = enabledSidebarActions,
                 activeTimer = active,
-                hasReference = hasReference
+                hasReference = hasReference,
+                hasSnippets = hasSnippets
             )
         }
     }
@@ -771,17 +929,25 @@ private fun MiniPhone(
     enabled: Boolean,
     left: Boolean,
     edgeOffset: Float,
+    enabledSidebarActions: Set<EdgeAction>,
     activeTimer: Boolean,
-    hasReference: Boolean
+    hasReference: Boolean,
+    hasSnippets: Boolean
 ) {
     val normalizedHeight = ((edgeOffset - MIN_EDGE_OFFSET_Y) / (MAX_EDGE_OFFSET_Y - MIN_EDGE_OFFSET_Y)).coerceIn(0f, 1f)
+    val shownList = EdgeAction.entries.filter { it in enabledSidebarActions }
+    val railHeight = when (shownList.size) {
+        0, 1 -> 38.dp
+        2 -> 62.dp
+        else -> 82.dp
+    }
     val railY by animateDpAsState(
-        targetValue = (14f + normalizedHeight * 32f).dp,
+        targetValue = (10f + normalizedHeight * (104f - railHeight.value).coerceAtLeast(10f)).dp,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 440f),
         label = "miniRailY"
     )
     val handleY by animateDpAsState(
-        targetValue = (30f + normalizedHeight * 34f).dp,
+        targetValue = (28f + normalizedHeight * 38f).dp,
         animationSpec = spring(dampingRatio = 0.8f, stiffness = 440f),
         label = "miniHandleY"
     )
@@ -805,7 +971,7 @@ private fun MiniPhone(
         animationSpec = spring(dampingRatio = 0.75f, stiffness = 460f),
         label = "miniRailScale"
     )
-    val anyActive = activeTimer || hasReference
+    val anyActive = activeTimer || hasReference || hasSnippets
 
     Box(
         Modifier
@@ -849,29 +1015,38 @@ private fun MiniPhone(
                     scaleX = railScale
                     scaleY = railScale
                 }
-                .size(33.dp, 65.dp)
-                .tile(12, Color.White),
+                .size(33.dp, railHeight)
+                .tile(11, Color.White),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Box(
-                Modifier
-                    .size(23.dp)
-                    .tile(7, if (activeTimer) PurpleSoft else Color.Transparent),
-                contentAlignment = Alignment.Center
-            ) {
-                Glyph(R.drawable.design_mini_sun)
-            }
-            Spacer(Modifier.height(4.dp))
-            Box(Modifier.size(17.dp, 1.dp).background(Line))
-            Spacer(Modifier.height(4.dp))
-            Box(
-                Modifier
-                    .size(23.dp)
-                    .tile(7, if (hasReference) PurpleSoft else Color.Transparent),
-                contentAlignment = Alignment.Center
-            ) {
-                Glyph(R.drawable.ic_crop, Modifier.size(13.dp))
+            if (shownList.isEmpty()) {
+                Glyph(R.drawable.rail_adjust, Modifier.size(13.dp), tint = Purple)
+            } else {
+                shownList.forEachIndexed { index, action ->
+                    if (index > 0) {
+                        Spacer(Modifier.height(2.dp))
+                        Box(Modifier.size(17.dp, 1.dp).background(Line))
+                        Spacer(Modifier.height(2.dp))
+                    }
+                    val lit = when (action) {
+                        EdgeAction.KeepAwake -> activeTimer
+                        EdgeAction.ReferenceImage -> hasReference
+                        EdgeAction.SnippetBlocks -> hasSnippets
+                    }
+                    Box(
+                        Modifier
+                            .size(21.dp)
+                            .tile(6, if (lit) PurpleSoft else Color.Transparent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when (action) {
+                            EdgeAction.KeepAwake -> Glyph(R.drawable.design_mini_sun)
+                            EdgeAction.ReferenceImage -> Glyph(R.drawable.ic_crop, Modifier.size(12.dp))
+                            EdgeAction.SnippetBlocks -> Glyph(R.drawable.ic_snippet, Modifier.size(12.dp))
+                        }
+                    }
+                }
             }
         }
         Box(

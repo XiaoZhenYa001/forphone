@@ -1,5 +1,6 @@
 package com.example.forphone
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -7,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.graphics.Rect
 import android.graphics.RectF
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -26,7 +28,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.*
@@ -52,8 +53,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import com.example.forphone.ui.theme.ForPhoneTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -63,16 +67,30 @@ private enum class CropDragHandle {
     NW, NE, SW, SE, N, S, W, E, MOVE, NEW_BOX
 }
 
+/**
+ * Fullscreen/translucent crop & snip activity supporting:
+ * 1. Live Screen Snip (captures current screen frame via one-shot MediaProjection without cluttering Gallery)
+ * 2. System Share target (ACTION_SEND for images)
+ * 3. Photo Picker / Recrop
+ */
 class ReferenceCropActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_MODE = "crop_mode"
         private const val MODE_PICK = "pick"
         private const val MODE_RECROP = "recrop"
+        private const val MODE_CAPTURE = "capture"
 
         internal fun openPicker(context: Context) {
             val intent = Intent(context, ReferenceCropActivity::class.java)
                 .putExtra(EXTRA_MODE, MODE_PICK)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            context.startActivity(intent)
+        }
+
+        internal fun openScreenCapture(context: Context) {
+            val intent = Intent(context, ReferenceCropActivity::class.java)
+                .putExtra(EXTRA_MODE, MODE_CAPTURE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             context.startActivity(intent)
         }
 
@@ -86,6 +104,7 @@ class ReferenceCropActivity : ComponentActivity() {
 
     private var sourceBitmap by mutableStateOf<Bitmap?>(null)
     private var loading by mutableStateOf(false)
+    private var awaitingScreenCapture by mutableStateOf(false)
     private var cropRect by mutableStateOf(RectF(0.08f, 0.30f, 0.92f, 0.60f))
     private var pendingOverlayCommit = false
 
@@ -102,6 +121,32 @@ class ReferenceCropActivity : ComponentActivity() {
             decodeUri(uri, resetRect = true)
         } else if (sourceBitmap == null) {
             finish()
+        }
+    }
+
+    private val requestScreenCapture = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val data = res.data
+        if (res.resultCode == Activity.RESULT_OK && data != null) {
+            lifecycleScope.launch {
+                // Allow the system MediaProjection confirmation dialog to finish its fade-out animation
+                delay(220L)
+                LightService.captureScreenOnce(this@ReferenceCropActivity, res.resultCode, data)
+                val captured = withTimeoutOrNull(4000L) {
+                    ScreenCaptureBus.results.first()
+                }
+                awaitingScreenCapture = false
+                if (captured != null) {
+                    sourceBitmap = captured
+                    cropRect = RectF(0.10f, 0.30f, 0.90f, 0.58f)
+                    Haptics.confirm(window.decorView)
+                } else {
+                    Toast.makeText(this@ReferenceCropActivity, "抓屏未能完成，请重试", Toast.LENGTH_SHORT).show()
+                    if (sourceBitmap == null) finish()
+                }
+            }
+        } else {
+            awaitingScreenCapture = false
+            if (sourceBitmap == null) finish()
         }
     }
 
@@ -141,6 +186,7 @@ class ReferenceCropActivity : ComponentActivity() {
     private fun handleIncomingIntent(incoming: Intent?, isFirstLaunch: Boolean) {
         if (incoming == null) return
         if (incoming.action == Intent.ACTION_SEND && incoming.type?.startsWith("image/") == true) {
+            awaitingScreenCapture = false
             val sharedUri = extractSharedUri(incoming)
             if (sharedUri != null) {
                 decodeUri(sharedUri, resetRect = true)
@@ -152,11 +198,37 @@ class ReferenceCropActivity : ComponentActivity() {
             }
         }
         val mode = incoming.getStringExtra(EXTRA_MODE)
-        if (mode == MODE_RECROP && ReferenceStore.sourceBitmap != null) {
-            sourceBitmap = ReferenceStore.sourceBitmap
-            cropRect = RectF(ReferenceStore.lastCropNorm)
-        } else if (isFirstLaunch && sourceBitmap == null) {
-            launchImagePicker()
+        when {
+            mode == MODE_RECROP && ReferenceStore.sourceBitmap != null -> {
+                awaitingScreenCapture = false
+                sourceBitmap = ReferenceStore.sourceBitmap
+                cropRect = RectF(ReferenceStore.lastCropNorm)
+            }
+            mode == MODE_CAPTURE && isFirstLaunch -> {
+                launchScreenCapture()
+            }
+            isFirstLaunch && sourceBitmap == null -> {
+                launchImagePicker()
+            }
+        }
+    }
+
+    private fun launchScreenCapture() {
+        val mgr = getSystemService(MediaProjectionManager::class.java)
+        if (mgr == null) {
+            Toast.makeText(this, "当前设备不支持抓屏", Toast.LENGTH_SHORT).show()
+            if (sourceBitmap == null) finish()
+            return
+        }
+        // Clear current bitmap temporarily so our translucent Activity reveals the underlying screen
+        sourceBitmap = null
+        awaitingScreenCapture = true
+        try {
+            requestScreenCapture.launch(mgr.createScreenCaptureIntent())
+        } catch (_: ActivityNotFoundException) {
+            awaitingScreenCapture = false
+            Toast.makeText(this, "无法唤起系统屏幕捕获授权", Toast.LENGTH_SHORT).show()
+            finish()
         }
     }
 
@@ -171,6 +243,7 @@ class ReferenceCropActivity : ComponentActivity() {
     }
 
     private fun launchImagePicker() {
+        awaitingScreenCapture = false
         try {
             pickVisualMedia.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         } catch (_: ActivityNotFoundException) {
@@ -265,6 +338,12 @@ class ReferenceCropActivity : ComponentActivity() {
     @Composable
     private fun ReferenceEditorScreen() {
         val bmp = sourceBitmap
+        // Stay 100% transparent while waiting for MediaProjection or Photo Picker so underlying app remains pure
+        if (bmp == null && !loading) {
+            Box(Modifier.fillMaxSize())
+            return
+        }
+
         var touchingCrop by remember { mutableStateOf(false) }
         var stageWindowBounds by remember { mutableStateOf<Rect?>(null) }
 
@@ -294,16 +373,15 @@ class ReferenceCropActivity : ComponentActivity() {
                     onStagePositioned = { stageWindowBounds = it },
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 14.dp, vertical = 16.dp)
+                        .padding(horizontal = 12.dp, vertical = 14.dp)
                 )
-            } else if (loading) {
+            } else {
                 CircularProgressIndicator(
                     color = Color(0xFFDAD4EA),
                     modifier = Modifier.align(Alignment.Center)
                 )
             }
 
-            // Hint pill (auto-flips to bottom if action bar flipped to top)
             Box(
                 Modifier
                     .align(if (flipFooterToTop) Alignment.BottomCenter else Alignment.TopCenter)
@@ -324,11 +402,10 @@ class ReferenceCropActivity : ComponentActivity() {
                 )
             }
 
-            // Floating capsule toolbar matching prototype
             Row(
                 Modifier
                     .align(if (flipFooterToTop) Alignment.TopCenter else Alignment.BottomCenter)
-                    .padding(vertical = 12.dp, horizontal = 16.dp)
+                    .padding(vertical = 12.dp, horizontal = 12.dp)
                     .alpha(chromeAlpha)
                     .shadow(10.dp, RoundedCornerShape(26.dp))
                     .clip(RoundedCornerShape(26.dp))
@@ -336,7 +413,7 @@ class ReferenceCropActivity : ComponentActivity() {
                     .border(1.dp, Color(0xB8FFFFFF), RoundedCornerShape(26.dp))
                     .padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Box(
                     Modifier
@@ -347,7 +424,7 @@ class ReferenceCropActivity : ComponentActivity() {
                             scaleDown = 0.93f,
                             haptic = HapticKind.Tap
                         ) { finish() }
-                        .padding(horizontal = 15.dp),
+                        .padding(horizontal = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Copy("取消", 13, 18, Color(0xFF342F3A), FontWeight.Medium)
@@ -360,14 +437,29 @@ class ReferenceCropActivity : ComponentActivity() {
                         .height(40.dp)
                         .clip(RoundedCornerShape(20.dp))
                         .tactileClickable(
+                            enabled = !touchingCrop && !awaitingScreenCapture,
+                            scaleDown = 0.93f,
+                            haptic = HapticKind.Tap
+                        ) { launchScreenCapture() }
+                        .padding(horizontal = 11.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Copy("抓当前屏", 13, 18, Color(0xFF342F3A), FontWeight.Medium)
+                }
+
+                Box(
+                    Modifier
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .tactileClickable(
                             enabled = !touchingCrop,
                             scaleDown = 0.93f,
                             haptic = HapticKind.Tap
                         ) { launchImagePicker() }
-                        .padding(horizontal = 15.dp),
+                        .padding(horizontal = 11.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Copy("选取图片", 13, 18, Color(0xFF342F3A), FontWeight.Medium)
+                    Copy("选相册图", 13, 18, Color(0xFF342F3A), FontWeight.Medium)
                 }
 
                 val canPin = bmp != null && !loading && !touchingCrop
@@ -383,7 +475,7 @@ class ReferenceCropActivity : ComponentActivity() {
                             highlightAlpha = 0.1f,
                             haptic = HapticKind.Confirm
                         ) { commitSelection(stageWindowBounds) }
-                        .padding(horizontal = 17.dp),
+                        .padding(horizontal = 15.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Copy("悬浮选区", 13, 18, Color.White, FontWeight.SemiBold)
@@ -466,8 +558,8 @@ private fun CropStage(
                         var anchorY = p.y
                         var anchorSpan = 1f
                         var wasMultiTouch = false
-                        var drawOriginNormX = (p.x / stageW).coerceIn(0f, 1f)
-                        var drawOriginNormY = (p.y / stageH).coerceIn(0f, 1f)
+                        val drawOriginNormX = (p.x / stageW).coerceIn(0f, 1f)
+                        val drawOriginNormY = (p.y / stageH).coerceIn(0f, 1f)
 
                         try {
                             while (true) {
@@ -514,9 +606,8 @@ private fun CropStage(
                                     }
                                     val dx = (cur.x - anchorX) / stageW
                                     val dy = (cur.y - anchorY) / stageH
-                                    val activeMode = if (wasMultiTouch) CropDragHandle.MOVE else handle
 
-                                    val updated = when (activeMode) {
+                                    val updated = when (handle) {
                                         CropDragHandle.MOVE -> {
                                             val w = baseRect.width()
                                             val h = baseRect.height()
@@ -528,7 +619,6 @@ private fun CropStage(
                                             val curNormX = (cur.x / stageW).coerceIn(0f, 1f)
                                             val curNormY = (cur.y / stageH).coerceIn(0f, 1f)
                                             if (hypot(cur.x - anchorX, cur.y - anchorY) < with(density) { 10.dp.toPx() }) {
-                                                // Short tap outside: center existing box size around tap
                                                 val w = baseRect.width()
                                                 val h = baseRect.height()
                                                 val nx = (drawOriginNormX - w / 2f).coerceIn(0f, 1f - w)
@@ -547,7 +637,7 @@ private fun CropStage(
                                                 )
                                             }
                                         }
-                                        else -> resizeRect(baseRect, dx, dy, activeMode, minNormW, minNormH)
+                                        else -> resizeRect(baseRect, dx, dy, handle, minNormW, minNormH)
                                     }
                                     onUpdate(updated)
                                 }
@@ -572,7 +662,6 @@ private fun CropStage(
             val selW = (right - left).coerceAtLeast(1f)
             val selH = (bottom - top).coerceAtLeast(1f)
 
-            // Even-odd dimmed scrim outside crop box
             val scrimPath = Path().apply {
                 fillType = PathFillType.EvenOdd
                 addRect(androidx.compose.ui.geometry.Rect(0f, 0f, size.width, size.height))
@@ -580,7 +669,6 @@ private fun CropStage(
             }
             drawPath(scrimPath, Color(0x78231F2B))
 
-            // Subtle rule-of-thirds lines while dragging
             if (activelyDragging) {
                 val guideColor = Color(0x52FFFFFF)
                 val sw = 0.8.dp.toPx()
@@ -590,7 +678,6 @@ private fun CropStage(
                 drawLine(guideColor, Offset(left, top + selH * 2f / 3f), Offset(right, top + selH * 2f / 3f), sw)
             }
 
-            // Crisp dual-tone selection frame
             drawRect(
                 color = Color(0xFF594768),
                 topLeft = Offset(left, top),
@@ -607,7 +694,6 @@ private fun CropStage(
                 )
             }
 
-            // Mid-edge subtle pills for quick 1-axis trimming
             val pillLen = min(18.dp.toPx(), min(selW, selH) * 0.32f)
             val pillThick = 3.dp.toPx()
             if (selW > 56.dp.toPx()) {
@@ -631,7 +717,6 @@ private fun CropStage(
                 }
             }
 
-            // Four purple-and-white corner knobs matching prototype
             val outerR = 6.2.dp.toPx()
             val innerR = 4.3.dp.toPx()
             for (pt in listOf(

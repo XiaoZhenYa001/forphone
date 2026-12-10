@@ -2,9 +2,8 @@ package com.example.forphone
 
 import android.animation.ValueAnimator
 import android.content.Context
-import android.graphics.Canvas
+import android.content.Intent
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -34,18 +33,22 @@ import kotlin.math.roundToInt
 /**
  * Edge-anchored quick sidebar and pinned floating tool panels.
  *
- * Universal Pinned / Capsule Interaction Rule:
- * Any sidebar tool panel in pinned state ([pinned] == true), as well as any compact capsule mode
- * ([Page.MINI]), supports free 2D single-finger dragging anywhere within safe screen bounds,
- * preserves floating coordinates across expanded <-> capsule transitions, and glides back to the
- * docked screen edge when unpinned or returning to [Page.TOOLS].
+ * - Pinning Keep-Awake (or switching it to capsule) detaches it into [FloatingKeepAwake] so
+ *   [EdgeHandle] remains continuously available at the screen edge for other tools.
+ * - Any panel pinned in-place (such as Reference or Snippet control panels) supports 2D free-screen
+ *   dragging per the universal rule in DEVELOPMENT.md.
  */
 internal class LightSidebar(
     context: Context,
     private val onStart: (Int) -> Unit,
     private val onExtend: (Int) -> Unit,
     private val onStop: () -> Unit,
-    private val onCloseReference: () -> Unit
+    private val onDetachKeepAwake: (KeepAwakeFloatMode, Int, Int) -> Unit,
+    private val onFocusDetachedKeepAwake: () -> Unit,
+    private val onCloseReference: () -> Unit,
+    private val onSpawnSnippet: () -> Unit,
+    private val onHideSnippets: () -> Unit,
+    private val onClearSnippets: () -> Unit
 ) {
     private val ctx = ContextThemeWrapper(context, android.R.style.Theme_Material_Light_NoActionBar)
     private val wm = ctx.getSystemService(WindowManager::class.java)
@@ -62,6 +65,7 @@ internal class LightSidebar(
     private var dockReturnMotion: ValueAnimator? = null
 
     private var pinned = false
+    private var temporarilyHidden = false
     private var offsetYFraction = DEFAULT_EDGE_OFFSET_Y
     private var floatingMoved = false
     private var floatingInwardX = 0
@@ -92,12 +96,16 @@ internal class LightSidebar(
         PixelFormat.TRANSLUCENT
     ).apply { title = "ForPhone 侧栏把手" }
 
-    private enum class Page { GRIP, TOOLS, TIMER, MINI, DEFAULT, REFERENCE, RECEIPT }
+    private enum class Page { GRIP, TOOLS, TIMER, DEFAULT, REFERENCE, SNIPPETS, RECEIPT }
     private var page = Page.GRIP
     private var dockOnLeft = false
     private var until = 0L
     private var sessionTotalMs = 0L
+    private var keepAwakeDetached = false
     private var hasReference = false
+    private var activeSnippetCount = 0
+    private var visibleToolsKey = ""
+
     private var settings = false
     private var progress = 0f
     private var direction = 1f
@@ -112,7 +120,6 @@ internal class LightSidebar(
     private var originY = 0.5f
     private var openTarget = false
 
-    private var miniTimeView: TextView? = null
     private var progressTrack: View? = null
     private var progressFill: View? = null
 
@@ -120,7 +127,7 @@ internal class LightSidebar(
     private val dismissReceipt = Runnable { if (page == Page.RECEIPT) collapse() }
     private val liveSecondTick = object : Runnable {
         override fun run() {
-            if (!openTarget || until <= 0L || (page != Page.TIMER && page != Page.MINI)) return
+            if (!openTarget || until <= 0L || page != Page.TIMER) return
             val leftMs = (until - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
             updateLiveReadouts(leftMs)
             if (leftMs > 0L) {
@@ -130,15 +137,28 @@ internal class LightSidebar(
         }
     }
 
+    private fun enabledSidebarTools(): List<ToolItem> =
+        sidebarTools.filter { ctx.isToolShownInSidebar(requireNotNull(it.edge)) }
+
     private fun widthOf(p: Page) = when (p) {
         Page.GRIP -> 0
         Page.TOOLS -> 54
-        Page.TIMER, Page.DEFAULT, Page.REFERENCE -> 174
-        Page.MINI -> 150
+        Page.TIMER, Page.DEFAULT, Page.REFERENCE, Page.SNIPPETS -> 174
         Page.RECEIPT -> 114
     }
 
     private val sideGravity get() = if (dockOnLeft) Gravity.LEFT else Gravity.RIGHT
+
+    fun setTemporarilyHidden(hidden: Boolean) {
+        temporarilyHidden = hidden
+        if (hidden) {
+            if (handle.isAttachedToWindow) handle.visibility = View.INVISIBLE
+            if (root.isAttachedToWindow) root.visibility = View.INVISIBLE
+        } else {
+            if (root.isAttachedToWindow) root.visibility = View.VISIBLE
+            paintOpen(openness)
+        }
+    }
 
     private fun computeHomeYOffsetPx(fraction: Float = offsetYFraction): Int =
         (ctx.resources.displayMetrics.heightPixels * fraction.coerceIn(MIN_EDGE_OFFSET_Y, MAX_EDGE_OFFSET_Y)).roundToInt()
@@ -215,24 +235,33 @@ internal class LightSidebar(
         offsetYFraction: Float,
         deadline: Long,
         totalMs: Long,
-        hasReference: Boolean
+        isKeepAwakeDetached: Boolean,
+        hasReference: Boolean,
+        snippetCount: Int
     ) {
         val previousEnd = until
         val previousRef = this.hasReference
+        val previousSnippets = this.activeSnippetCount
+        val previousToolsKey = visibleToolsKey
+        val currentToolsKey = enabledSidebarTools().joinToString(",") { it.name }
+
         val movedSide = leftEdge != dockOnLeft
         val movedY = abs(offsetYFraction - this.offsetYFraction) > 0.002f
         dockOnLeft = leftEdge
         this.offsetYFraction = offsetYFraction.coerceIn(MIN_EDGE_OFFSET_Y, MAX_EDGE_OFFSET_Y)
         until = deadline
         sessionTotalMs = totalMs
+        keepAwakeDetached = isKeepAwakeDetached
         this.hasReference = hasReference
+        this.activeSnippetCount = snippetCount
+        visibleToolsKey = currentToolsKey
 
         params.gravity = Gravity.CENTER_VERTICAL or sideGravity
         params.y = computeHomeYOffsetPx(this.offsetYFraction)
         handleParams.gravity = params.gravity
         handleParams.y = params.y
         handle.dockLeft = dockOnLeft
-        handle.active = deadline > 0L || hasReference
+        handle.active = deadline > 0L || hasReference || snippetCount > 0
         handle.invalidate()
 
         if (!handle.isAttachedToWindow) wm.addView(handle, handleParams)
@@ -251,22 +280,22 @@ internal class LightSidebar(
 
         if (page == Page.GRIP) return
 
-        val refChanged = previousRef != hasReference
-        val timerChanged = previousEnd != deadline
-        if (!timerChanged && !refChanged) {
-            if (deadline > 0L && (page == Page.TIMER || page == Page.MINI)) scheduleLiveTick()
+        val stateChanged = previousEnd != deadline ||
+            previousRef != hasReference ||
+            previousSnippets != snippetCount ||
+            previousToolsKey != currentToolsKey
+
+        if (!stateChanged) {
+            if (deadline > 0L && page == Page.TIMER) scheduleLiveTick()
             return
         }
 
-        if ((page == Page.TIMER || page == Page.MINI) && previousEnd > 0L && deadline == 0L && openTarget) {
+        if (page == Page.TIMER && previousEnd > 0L && deadline == 0L && openTarget) {
             Haptics.tap(handle)
             show(Page.RECEIPT)
             root.postDelayed(dismissReceipt, 1400)
-        } else if (page == Page.REFERENCE && !hasReference && openTarget) {
-            show(Page.TOOLS)
-        } else if (openTarget && page in listOf(Page.TIMER, Page.MINI, Page.TOOLS, Page.REFERENCE)) {
-            val targetPage = if (page == Page.MINI && deadline > 0L) Page.MINI else if (page == Page.MINI) Page.TIMER else page
-            show(targetPage, animate = timerChanged && (previousEnd == 0L || deadline == 0L))
+        } else if (openTarget && page in listOf(Page.TIMER, Page.TOOLS, Page.REFERENCE, Page.SNIPPETS)) {
+            show(page, animate = previousEnd != deadline && (previousEnd == 0L || deadline == 0L))
         }
     }
 
@@ -307,7 +336,6 @@ internal class LightSidebar(
         activeBounds = null
         page = Page.GRIP
         surface = null
-        miniTimeView = null
         progressTrack = null
         progressFill = null
         pinned = false
@@ -360,8 +388,10 @@ internal class LightSidebar(
 
     private fun paintOpen(value: Float) {
         openness = value.coerceIn(0f, 1f)
-        handle.alpha = 1f - openness
-        handle.visibility = if (openness == 1f && !handle.tracking) View.INVISIBLE else View.VISIBLE
+        if (!temporarilyHidden) {
+            handle.alpha = 1f - openness
+            handle.visibility = if (openness == 1f && !handle.tracking) View.INVISIBLE else View.VISIBLE
+        }
         root.alpha = openness
         surface?.apply {
             val fullW = ctx.dp(widthOf(page)).toFloat()
@@ -382,6 +412,15 @@ internal class LightSidebar(
         }
     }
 
+    private fun detachKeepAwakeToFloating(mode: KeepAwakeFloatMode) {
+        val loc = IntArray(2)
+        val refView = surface ?: root
+        refView.getLocationOnScreen(loc)
+        val padOffset = ctx.dp(6)
+        finishClosed()
+        onDetachKeepAwake(mode, loc[0] - padOffset, loc[1] - padOffset)
+    }
+
     private fun show(next: Page, animate: Boolean = true) {
         root.removeCallbacks(dismissReceipt)
         root.removeCallbacks(liveSecondTick)
@@ -392,14 +431,10 @@ internal class LightSidebar(
 
         val previousRoot = root
         val previousPanel = surface
-        val preservePin = next == Page.MINI ||
-            (next == Page.TIMER && page == Page.MINI) ||
-            (next == page && pinned)
-
+        val preservePin = next == page && pinned
         previousPanel?.animate()?.cancel()
-        pinned = if (next == Page.MINI) true else preservePin
+        pinned = preservePin
 
-        // Preserve custom floating position across pinned <-> capsule transitions; reset when returning to edge rail
         if (!pinned || next == Page.TOOLS || next == Page.GRIP) {
             resetFloatingToHome()
         }
@@ -437,6 +472,7 @@ internal class LightSidebar(
         activeBounds = bounds
 
         if (previousRoot.isAttachedToWindow) outgoing = previousRoot
+        if (temporarilyHidden) root.visibility = View.INVISIBLE
         wm.addView(root, bounds)
         paintOpen(openness)
         scheduleLiveTick()
@@ -471,10 +507,7 @@ internal class LightSidebar(
             previousPanel.pivotX = if (dockOnLeft) 0f else prevW.toFloat()
             previousPanel.pivotY = prevH / 2f
             if (expanding) {
-                previousPanel.animate()
-                    .alpha(0f)
-                    .setDuration(105)
-                    .start()
+                previousPanel.animate().alpha(0f).setDuration(105).start()
             } else {
                 previousPanel.animate()
                     .scaleX((w.toFloat() / prevW).coerceIn(0.2f, 1f))
@@ -502,7 +535,7 @@ internal class LightSidebar(
 
     private fun scheduleLiveTick() {
         root.removeCallbacks(liveSecondTick)
-        if (openTarget && until > 0L && (page == Page.TIMER || page == Page.MINI)) {
+        if (openTarget && until > 0L && page == Page.TIMER) {
             val leftMs = (until - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
             updateLiveReadouts(leftMs)
             val wait = (leftMs % 1000L).let { if (it < 45L) 1000L else it }
@@ -511,7 +544,6 @@ internal class LightSidebar(
     }
 
     private fun updateLiveReadouts(leftMs: Long) {
-        miniTimeView?.text = formatCountdownClock((leftMs + 999L) / 1000L)
         val track = progressTrack
         val fill = progressFill
         if (track != null && fill != null && sessionTotalMs > 0L) {
@@ -586,14 +618,13 @@ internal class LightSidebar(
         settingFace = null
         pager = null
         pip = null
-        miniTimeView = null
         progressTrack = null
         progressFill = null
         root.clipChildren = false
 
         val cornerDp = when (page) {
-            Page.MINI, Page.RECEIPT -> 19
-            Page.TIMER, Page.DEFAULT, Page.REFERENCE -> 16
+            Page.RECEIPT -> 19
+            Page.TIMER, Page.DEFAULT, Page.REFERENCE, Page.SNIPPETS -> 16
             else -> 17
         }
         val panel = FrameLayout(ctx).apply {
@@ -614,7 +645,7 @@ internal class LightSidebar(
             Page.TIMER -> timePanel(editDefault = false)
             Page.DEFAULT -> timePanel(editDefault = true)
             Page.REFERENCE -> referencePanel()
-            Page.MINI -> miniCapsulePanel()
+            Page.SNIPPETS -> snippetsPanel()
             Page.RECEIPT -> {
                 panel.addView(
                     label("✓  已结束常亮", 12f).apply {
@@ -631,10 +662,34 @@ internal class LightSidebar(
     }
 
     private fun toolColumn() {
+        val items = enabledSidebarTools()
         val column = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(ctx.dp(5), ctx.dp(5), ctx.dp(5), ctx.dp(4))
         }
+
+        if (items.isEmpty()) {
+            val emptyBtn = FrameLayout(ctx).apply {
+                addView(
+                    ImageView(ctx).apply {
+                        setImageResource(R.drawable.rail_adjust)
+                        setColorFilter(accent)
+                    },
+                    FrameLayout.LayoutParams(ctx.dp(18), ctx.dp(18), Gravity.CENTER)
+                )
+                contentDescription = "配置侧边栏显示的工具"
+            }
+            bindTactile(emptyBtn, lilac, 0xFFE0D5F0.toInt(), 11, 0.92f, HapticKind.Tap) {
+                collapse()
+                ctx.startActivity(
+                    Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            column.addView(emptyBtn, -1, ctx.dp(48))
+            surface?.addView(column)
+            return
+        }
+
         val stack = FrameLayout(ctx)
         val tools = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         val prefs = LinearLayout(ctx).apply {
@@ -654,8 +709,9 @@ internal class LightSidebar(
             }
             val action = requireNotNull(item.edge)
             val isRunningRow = !settingsRow && when (action) {
-                EdgeAction.KeepAwake -> until > 0L
+                EdgeAction.KeepAwake -> until > 0L || keepAwakeDetached
                 EdgeAction.ReferenceImage -> hasReference
+                EdgeAction.SnippetBlocks -> activeSnippetCount > 0
             }
             val baseBg = when {
                 settingsRow -> Color.TRANSPARENT
@@ -667,6 +723,7 @@ internal class LightSidebar(
                 val iconRes = when (action) {
                     EdgeAction.KeepAwake -> R.drawable.ic_sun
                     EdgeAction.ReferenceImage -> R.drawable.ic_crop
+                    EdgeAction.SnippetBlocks -> R.drawable.ic_snippet
                 }
                 val icon = ImageView(ctx).apply {
                     setImageResource(iconRes)
@@ -709,13 +766,25 @@ internal class LightSidebar(
                 haptic = HapticKind.Tap
             ) {
                 when (action) {
-                    EdgeAction.KeepAwake -> show(if (settingsRow) Page.DEFAULT else Page.TIMER)
-                    EdgeAction.ReferenceImage -> {
-                        if (!settingsRow && !hasReference) {
+                    EdgeAction.KeepAwake -> {
+                        if (settingsRow) {
+                            show(Page.DEFAULT)
+                        } else if (keepAwakeDetached) {
                             collapse()
-                            ReferenceCropActivity.openPicker(ctx)
+                            onFocusDetachedKeepAwake()
                         } else {
-                            show(Page.REFERENCE)
+                            show(Page.TIMER)
+                        }
+                    }
+                    EdgeAction.ReferenceImage -> {
+                        show(Page.REFERENCE)
+                    }
+                    EdgeAction.SnippetBlocks -> {
+                        if (!settingsRow && activeSnippetCount == 0) {
+                            collapse()
+                            onSpawnSnippet()
+                        } else {
+                            show(Page.SNIPPETS)
                         }
                     }
                 }
@@ -723,7 +792,7 @@ internal class LightSidebar(
             group.addView(row, -1, ctx.dp(48))
         }
 
-        sidebarTools.forEachIndexed { idx, item ->
+        items.forEachIndexed { idx, item ->
             addRow(tools, item, idx, false)
             addRow(prefs, item, idx, true)
         }
@@ -737,7 +806,7 @@ internal class LightSidebar(
             addView(stack)
         }
         railScroll = scroll
-        val contentH = ctx.dp(48) * sidebarTools.size + ctx.dp(1).coerceAtLeast(1) * (sidebarTools.size - 1).coerceAtLeast(0)
+        val contentH = ctx.dp(48) * items.size + ctx.dp(1).coerceAtLeast(1) * (items.size - 1).coerceAtLeast(0)
         val height = minOf(
             contentH,
             ctx.dp(250),
@@ -780,8 +849,9 @@ internal class LightSidebar(
 
     private fun paintFace(value: Float) {
         progress = value.coerceIn(0f, 1f)
+        val count = enabledSidebarTools().size.coerceAtLeast(1)
         val w = ctx.dp(44)
-        val h = ctx.dp(49) * sidebarTools.size
+        val h = ctx.dp(49) * count
         val viewport = railScroll?.height?.takeIf { it > 0 } ?: h
         val scrollY = railScroll?.scrollY ?: 0
         val cut = (w * (1 - progress)).roundToInt()
@@ -822,7 +892,7 @@ internal class LightSidebar(
         }
     }
 
-    private fun pinButton(): ImageButton {
+    private fun inPlacePinButton(): ImageButton {
         val button = ImageButton(ctx)
         fun reflect() {
             button.setImageResource(R.drawable.rail_pin)
@@ -843,93 +913,27 @@ internal class LightSidebar(
         return button
     }
 
-    /**
-     * Compact capsule View: supports 2D free-screen dragging anywhere, 1-tap expand back to TIMER
-     * (preserving floating position), 1-tap stop, and 1-tap hide-to-edge while keeping timer running.
-     */
-    private fun miniCapsulePanel() {
-        val leftMs = (until - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-        val row = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(ctx.dp(8), ctx.dp(5), ctx.dp(5), ctx.dp(5))
-        }
-        val expandZone = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            contentDescription = "点按展开详情，按住可自由拖动"
-        }
-        expandZone.addView(
-            ImageView(ctx).apply {
-                setImageResource(R.drawable.ic_sun)
-                setColorFilter(accent)
-            },
-            LinearLayout.LayoutParams(ctx.dp(14), ctx.dp(14))
-        )
-        val clockLabel = label(formatCountdownClock((leftMs + 999L) / 1000L), 12.5f, tabular = true).apply {
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setTextColor(accent)
-            setPadding(ctx.dp(4), 0, ctx.dp(3), 0)
-        }
-        miniTimeView = clockLabel
-        expandZone.addView(clockLabel)
-        bindTactile(
-            view = expandZone,
-            normalColor = Color.TRANSPARENT,
-            pressedColor = lilac,
-            radiusDp = 12,
-            scaleDown = 0.95f,
-            haptic = HapticKind.Tap
-        ) { show(Page.TIMER) }
-        row.addView(expandZone, LinearLayout.LayoutParams(0, ctx.dp(28), 1f))
-
-        val stopChip = label("结束", 10.5f).apply {
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setTextColor(Color.WHITE)
-            contentDescription = "结束常亮"
-        }
-        bindTactile(
-            view = stopChip,
-            normalColor = 0xFF3E3159.toInt(),
-            pressedColor = 0xFF2D2242.toInt(),
-            radiusDp = 11,
-            scaleDown = 0.91f,
-            haptic = HapticKind.Stop
-        ) { onStop() }
-        row.addView(stopChip, LinearLayout.LayoutParams(ctx.dp(35), ctx.dp(24)).apply { rightMargin = ctx.dp(3) })
-
-        // Hide-to-edge icon button (keeps timer active in background)
-        val foldIcon = object : View(ctx) {
-            private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = context.dpf(1.6f)
-                strokeCap = Paint.Cap.ROUND
-                color = 0xFF6E657B.toInt()
+    private fun detachPinButton(): ImageButton {
+        return ImageButton(ctx).apply {
+            setImageResource(R.drawable.rail_pin)
+            setColorFilter(0xFF706979.toInt())
+            setPadding(ctx.dp(6), ctx.dp(6), ctx.dp(6), ctx.dp(6))
+            contentDescription = "置顶到屏幕（侧边栏仍可继续使用其他工具）"
+            bindTactile(
+                view = this,
+                normalColor = Color.TRANSPARENT,
+                pressedColor = lilac,
+                radiusDp = 8,
+                scaleDown = 0.88f,
+                haptic = HapticKind.Confirm
+            ) {
+                detachKeepAwakeToFloating(KeepAwakeFloatMode.EXPANDED)
             }
-            override fun onDraw(canvas: Canvas) {
-                val cx = width / 2f
-                val cy = height / 2f
-                val half = context.dpf(3.8f)
-                canvas.drawLine(cx - half, cy, cx + half, cy, p)
-            }
-        }.apply {
-            contentDescription = "收起胶囊至侧边，继续常亮"
         }
-        bindTactile(
-            view = foldIcon,
-            normalColor = 0xFFF2EFF8.toInt(),
-            pressedColor = lilac,
-            radiusDp = 12,
-            scaleDown = 0.88f,
-            haptic = HapticKind.Tap
-        ) { collapse() }
-        row.addView(foldIcon, LinearLayout.LayoutParams(ctx.dp(24), ctx.dp(24)))
-
-        surface?.addView(row, -1, ctx.dp(38))
     }
 
     /**
-     * Sidebar Reference Image quick-control panel (also supports Pin + 2D free drag per universal rule).
+     * Sidebar Reference Image panel with dual primary entries: Live Screen Snip + Gallery Pick.
      */
     private fun referencePanel() {
         val col = LinearLayout(ctx).apply {
@@ -945,34 +949,36 @@ internal class LightSidebar(
             compoundDrawablePadding = ctx.dp(1)
             setPadding(ctx.dp(2), 0, ctx.dp(4), 0)
         }
-        bindTactile(
-            view = back,
-            normalColor = Color.TRANSPARENT,
-            pressedColor = lilac,
-            radiusDp = 8,
-            scaleDown = 0.95f,
-            haptic = HapticKind.Tap
-        ) { show(Page.TOOLS) }
+        bindTactile(back, Color.TRANSPARENT, lilac, 8, 0.95f, HapticKind.Tap) { show(Page.TOOLS) }
         head.addView(back, LinearLayout.LayoutParams(0, -1, 1f))
-        head.addView(pinButton(), LinearLayout.LayoutParams(ctx.dp(27), ctx.dp(27)))
+        head.addView(inPlacePinButton(), LinearLayout.LayoutParams(ctx.dp(27), ctx.dp(27)))
         col.addView(head, -1, ctx.dp(29))
 
-        val pickBtn = label(if (hasReference) "换一张图" else "选图框选", 11.5f).apply {
+        // Dual capture sources: Live Screen Snip vs Photo Picker
+        val sourceRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val snipScreenBtn = label("抓当前屏", 11f).apply {
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(Color.WHITE)
         }
-        bindTactile(
-            view = pickBtn,
-            normalColor = accent,
-            pressedColor = 0xFF473589.toInt(),
-            radiusDp = 9,
-            scaleDown = 0.94f,
-            haptic = HapticKind.Confirm
-        ) {
-            if (!pinned) collapse()
+        bindTactile(snipScreenBtn, accent, 0xFF473589.toInt(), 9, 0.93f, HapticKind.Confirm) {
+            collapse()
+            ReferenceCropActivity.openScreenCapture(ctx)
+        }
+        sourceRow.addView(snipScreenBtn, LinearLayout.LayoutParams(0, ctx.dp(32), 1f).apply { rightMargin = ctx.dp(5) })
+
+        val pickAlbumBtn = label("选相册图", 11f).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(accent)
+        }
+        bindTactile(pickAlbumBtn, lilac, 0xFFE0D5F0.toInt(), 9, 0.93f, HapticKind.Tap) {
+            collapse()
             ReferenceCropActivity.openPicker(ctx)
         }
-        col.addView(pickBtn, LinearLayout.LayoutParams(-1, ctx.dp(31)).apply { topMargin = ctx.dp(6) })
+        sourceRow.addView(pickAlbumBtn, LinearLayout.LayoutParams(0, ctx.dp(32), 1f))
+        col.addView(sourceRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(6) })
 
         if (hasReference) {
             val subRow = LinearLayout(ctx).apply {
@@ -984,14 +990,7 @@ internal class LightSidebar(
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                     setTextColor(accent)
                 }
-                bindTactile(
-                    view = recropBtn,
-                    normalColor = lilac,
-                    pressedColor = 0xFFE0D6F0.toInt(),
-                    radiusDp = 8,
-                    scaleDown = 0.93f,
-                    haptic = HapticKind.Tap
-                ) {
+                bindTactile(recropBtn, 0xFFF3EFFA.toInt(), lilac, 8, 0.93f, HapticKind.Tap) {
                     if (!pinned) collapse()
                     ReferenceCropActivity.openRecrop(ctx)
                 }
@@ -1001,19 +1000,80 @@ internal class LightSidebar(
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setTextColor(0xFF3E3159.toInt())
             }
-            bindTactile(
-                view = closeBtn,
-                normalColor = 0xFFEDEAF4.toInt(),
-                pressedColor = 0xFFDFDAE9.toInt(),
-                radiusDp = 8,
-                scaleDown = 0.93f,
-                haptic = HapticKind.Stop
-            ) { onCloseReference() }
+            bindTactile(closeBtn, 0xFFEDEAF4.toInt(), 0xFFDFDAE9.toInt(), 8, 0.93f, HapticKind.Stop) {
+                onCloseReference()
+            }
             subRow.addView(closeBtn, LinearLayout.LayoutParams(0, ctx.dp(26), 1f))
             col.addView(subRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(5) })
         } else {
             col.addView(
-                label("也可从相册分享到 ForPhone", 10f).apply { setTextColor(0xFF716A79.toInt()) },
+                label("抓屏不存相册，框出即贴屏", 10f).apply { setTextColor(0xFF716A79.toInt()) },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(6) }
+            )
+        }
+
+        surface?.addView(col)
+    }
+
+    /**
+     * Sidebar Snippet Blocks quick-control panel.
+     */
+    private fun snippetsPanel() {
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dp(8), ctx.dp(7), ctx.dp(8), ctx.dp(8))
+        }
+        val head = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
+        val back = label("分段浮块", 12f).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            gravity = Gravity.CENTER_VERTICAL or Gravity.LEFT
+            contentDescription = "返回工具"
+            setCompoundDrawablesWithIntrinsicBounds(R.drawable.rail_back, 0, 0, 0)
+            compoundDrawablePadding = ctx.dp(1)
+            setPadding(ctx.dp(2), 0, ctx.dp(4), 0)
+        }
+        bindTactile(back, Color.TRANSPARENT, lilac, 8, 0.95f, HapticKind.Tap) { show(Page.TOOLS) }
+        head.addView(back, LinearLayout.LayoutParams(0, -1, 1f))
+        head.addView(inPlacePinButton(), LinearLayout.LayoutParams(ctx.dp(27), ctx.dp(27)))
+        col.addView(head, -1, ctx.dp(29))
+
+        val spawnBtn = label(if (activeSnippetCount > 0) "+ 新建空白浮块" else "呼出空白浮块", 11.5f).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(Color.WHITE)
+        }
+        bindTactile(spawnBtn, accent, 0xFF473589.toInt(), 9, 0.94f, HapticKind.Confirm) {
+            if (!pinned) collapse()
+            onSpawnSnippet()
+        }
+        col.addView(spawnBtn, LinearLayout.LayoutParams(-1, ctx.dp(31)).apply { topMargin = ctx.dp(6) })
+
+        if (activeSnippetCount > 0) {
+            val subRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val hideBtn = label("暂时隐藏", 10.5f).apply {
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(accent)
+            }
+            bindTactile(hideBtn, lilac, 0xFFE0D6F0.toInt(), 8, 0.93f, HapticKind.Tap) {
+                onHideSnippets()
+                if (!pinned) collapse()
+            }
+            subRow.addView(hideBtn, LinearLayout.LayoutParams(0, ctx.dp(26), 1f).apply { rightMargin = ctx.dp(5) })
+
+            val clearBtn = label("全部清空", 10.5f).apply {
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(0xFF3E3159.toInt())
+            }
+            bindTactile(clearBtn, 0xFFEDEAF4.toInt(), 0xFFDFDAE9.toInt(), 8, 0.93f, HapticKind.Stop) {
+                onClearSnippets()
+            }
+            subRow.addView(clearBtn, LinearLayout.LayoutParams(0, ctx.dp(26), 1f))
+            col.addView(subRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(5) })
+        } else {
+            col.addView(
+                label("多块拖到一起自动生成一、二、三、", 10f).apply { setTextColor(0xFF716A79.toInt()) },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(6) }
             )
         }
@@ -1041,17 +1101,11 @@ internal class LightSidebar(
             compoundDrawablePadding = ctx.dp(1)
             setPadding(ctx.dp(2), 0, ctx.dp(4), 0)
         }
-        bindTactile(
-            view = back,
-            normalColor = Color.TRANSPARENT,
-            pressedColor = lilac,
-            radiusDp = 8,
-            scaleDown = 0.95f,
-            haptic = HapticKind.Tap
-        ) { show(Page.TOOLS) }
+        bindTactile(back, Color.TRANSPARENT, lilac, 8, 0.95f, HapticKind.Tap) { show(Page.TOOLS) }
         head.addView(back, LinearLayout.LayoutParams(0, -1, 1f))
 
-        head.addView(pinButton(), LinearLayout.LayoutParams(ctx.dp(27), ctx.dp(27)).apply { rightMargin = ctx.dp(3) })
+        val pinView = if (editDefault) inPlacePinButton() else detachPinButton()
+        head.addView(pinView, LinearLayout.LayoutParams(ctx.dp(27), ctx.dp(27)).apply { rightMargin = ctx.dp(3) })
 
         val verb = when {
             editDefault -> "保存"
@@ -1094,21 +1148,15 @@ internal class LightSidebar(
 
         if (active) {
             val countdown = FlipCountdown(ctx, until).apply {
-                contentDescription = "点按切换迷你悬浮胶囊"
+                contentDescription = "点按独立为迷你悬浮胶囊"
             }
-            bindTactile(
-                view = countdown,
-                scaleDown = 0.97f,
-                haptic = HapticKind.Tap
-            ) { show(Page.MINI) }
+            bindTactile(countdown, scaleDown = 0.97f, haptic = HapticKind.Tap) {
+                detachKeepAwakeToFloating(KeepAwakeFloatMode.CAPSULE)
+            }
             col.addView(countdown, LinearLayout.LayoutParams(-1, ctx.dp(54)).apply { topMargin = ctx.dp(5) })
 
-            val track = FrameLayout(ctx).apply {
-                background = shape(0xFFECE7F6.toInt(), 2)
-            }
-            val fill = View(ctx).apply {
-                background = shape(accent, 2)
-            }
+            val track = FrameLayout(ctx).apply { background = shape(0xFFECE7F6.toInt(), 2) }
+            val fill = View(ctx).apply { background = shape(accent, 2) }
             track.addView(fill, FrameLayout.LayoutParams(ctx.dp(158), -1))
             progressTrack = track
             progressFill = fill
@@ -1122,28 +1170,18 @@ internal class LightSidebar(
                 setTextColor(0xFF6B617A.toInt())
                 setPadding(ctx.dp(6), 0, ctx.dp(6), 0)
             }
-            bindTactile(
-                view = capsuleBtn,
-                normalColor = 0xFFF3F0FA.toInt(),
-                pressedColor = lilac,
-                radiusDp = 7,
-                scaleDown = 0.93f,
-                haptic = HapticKind.Tap
-            ) { show(Page.MINI) }
+            bindTactile(capsuleBtn, 0xFFF3F0FA.toInt(), lilac, 7, 0.93f, HapticKind.Confirm) {
+                detachKeepAwakeToFloating(KeepAwakeFloatMode.CAPSULE)
+            }
             footRow.addView(capsuleBtn, LinearLayout.LayoutParams(0, ctx.dp(22), 1f).apply { rightMargin = ctx.dp(5) })
 
             val extendChip = label("+5分", 10.5f).apply {
                 typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 setTextColor(accent)
             }
-            bindTactile(
-                view = extendChip,
-                normalColor = lilac,
-                pressedColor = 0xFFE0D6F0.toInt(),
-                radiusDp = 7,
-                scaleDown = 0.92f,
-                haptic = HapticKind.Confirm
-            ) { onExtend(300) }
+            bindTactile(extendChip, lilac, 0xFFE0D6F0.toInt(), 7, 0.92f, HapticKind.Confirm) {
+                onExtend(300)
+            }
             footRow.addView(extendChip, LinearLayout.LayoutParams(ctx.dp(48), ctx.dp(22)))
             col.addView(footRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(6) })
         } else {
@@ -1171,11 +1209,7 @@ internal class LightSidebar(
                     typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                 }
                 presetButtons += sec to chip
-                bindTactile(
-                    view = chip,
-                    scaleDown = 0.91f,
-                    haptic = HapticKind.Tick
-                ) {
+                bindTactile(chip, scaleDown = 0.91f, haptic = HapticKind.Tick) {
                     clock.setSeconds(sec, animate = true)
                     syncPresetSelection(sec)
                 }
@@ -1192,19 +1226,11 @@ internal class LightSidebar(
         surface?.addView(col)
     }
 
-    /**
-     * Window root handling:
-     * 1. When [pinned] is true (any pinned tool panel or [Page.MINI] capsule): standard ViewGroup
-     *    interception enables smooth 2D free-screen dragging while allowing child controls
-     *    (like [EdgeClock] drums calling requestDisallowInterceptTouchEvent) and button taps to work naturally.
-     * 2. When [pinned] is false: edge-docked horizontal fold-to-close and rail face swipe gestures.
-     */
     private inner class EdgeFrame(context: Context) : FrameLayout(context) {
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
         private var x0 = 0f
         private var y0 = 0f
 
-        // Unpinned edge-gesture state
         private var startProgress = 0f
         private var edgeDragging = false
         private var canFold = false
@@ -1212,7 +1238,6 @@ internal class LightSidebar(
         private var crossedDetent = false
         private var velocity: VelocityTracker? = null
 
-        // Pinned 2D free-drag state
         private var floatingDragging = false
         private var dragStartInwardX = 0
         private var dragStartCenterY = 0
@@ -1249,9 +1274,7 @@ internal class LightSidebar(
                         return true
                     }
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    floatingDragging = false
-                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> floatingDragging = false
             }
             return super.onInterceptTouchEvent(ev)
         }
@@ -1304,7 +1327,6 @@ internal class LightSidebar(
                 if (openTarget && !pinned && !handle.tracking) collapse()
                 return true
             }
-            // When pinned (including MINI capsule), delegate to standard ViewGroup intercept/touch for 2D free drag
             if (pinned && page != Page.TOOLS && page != Page.GRIP) {
                 return super.dispatchTouchEvent(event)
             }
@@ -1320,7 +1342,7 @@ internal class LightSidebar(
                     velocity = VelocityTracker.obtain().also { it.addMovement(event) }
                     canFold = when (page) {
                         Page.TOOLS -> event.y >= height - ctx.dp(42)
-                        Page.TIMER, Page.DEFAULT, Page.REFERENCE -> event.y <= ctx.dp(42)
+                        Page.TIMER, Page.DEFAULT, Page.REFERENCE, Page.SNIPPETS -> event.y <= ctx.dp(42)
                         else -> false
                     }
                     val stack = railScroll

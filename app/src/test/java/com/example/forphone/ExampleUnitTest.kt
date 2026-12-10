@@ -36,4 +36,33 @@ class ExampleUnitTest {
         assertEquals(85, maxPercent)
         assertTrue(DEFAULT_EDGE_OFFSET_Y in MIN_EDGE_OFFSET_Y..MAX_EDGE_OFFSET_Y)
     }
+
+    @Test
+    fun chineseSectionPrefix_generatesExpectedOrdinals() {
+        assertEquals("一、", chineseSectionPrefix(0))
+        assertEquals("二、", chineseSectionPrefix(1))
+        assertEquals("三、", chineseSectionPrefix(2))
+        assertEquals("十、", chineseSectionPrefix(9))
+        assertEquals("十一、", chineseSectionPrefix(10))
+        assertEquals("二十、", chineseSectionPrefix(19))
+        assertEquals("二十三、", chineseSectionPrefix(22))
+    }
+
+    @Test
+    fun snippetBlock_formatsSingleAndMergedSectionsCleanly() {
+        val single = SnippetBlock(sections = listOf(SnippetSection(text = "核对尺寸 120cm")))
+        assertEquals("核对尺寸 120cm", single.formattedCopyText())
+
+        val merged = SnippetBlock(
+            sections = listOf(
+                SnippetSection(text = "主料：面粉 300g"),
+                SnippetSection(text = "配料：酵母 3g"),
+                SnippetSection(text = "烘焙：180度 20分钟")
+            )
+        )
+        assertEquals(
+            "一、主料：面粉 300g\n二、配料：酵母 3g\n三、烘焙：180度 20分钟",
+            merged.formattedCopyText()
+        )
+    }
 }
