@@ -38,6 +38,13 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.forphone.ext.host.AppRoute
+import com.example.forphone.ext.model.BuiltInExtensionIds
+import com.example.forphone.ext.model.ExtensionDescriptor
+import com.example.forphone.ext.model.ExtensionIconSpec
+import com.example.forphone.ext.model.ExtensionId
+import com.example.forphone.ext.registry.BuiltInExtensions
+import com.example.forphone.ext.registry.ExtensionRegistry
 import kotlinx.coroutines.delay
 
 internal val PageColor = Color(0xFFF6F6FA)
@@ -50,37 +57,6 @@ internal val Line = Color(0xFFE7E5EE)
 internal val Emerald = Color(0xFF237A5B)
 internal val WarmTint = Color(0xFFFFF0D8)
 internal val CoolTint = Color(0xFFE8EEFC)
-
-internal enum class Destination(val title: String) {
-    Tools("我的工具"),
-    Devices("设备"),
-    Extensions("扩展"),
-    Timer("屏幕常亮"),
-    Reference("悬浮参考图"),
-    Snippets("分段浮块"),
-    Layout("侧边栏"),
-    Settings("设置")
-}
-
-internal val PrimaryTabs = listOf(Destination.Tools, Destination.Devices, Destination.Extensions)
-
-internal enum class EdgeAction { KeepAwake, ReferenceImage, SnippetBlocks }
-internal data class ToolItem(
-    val name: String,
-    val detail: String,
-    val icon: Int,
-    val tint: Color,
-    val page: Destination?,
-    val edge: EdgeAction? = null
-)
-
-internal val quickTools = listOf(
-    ToolItem("屏幕常亮", "按需设定亮屏时长", R.drawable.design_sun, WarmTint, Destination.Timer, EdgeAction.KeepAwake),
-    ToolItem("悬浮参考图", "抓屏或选图框选贴在屏幕上", R.drawable.ic_crop, Color(0xFFECE7F9), Destination.Reference, EdgeAction.ReferenceImage),
-    ToolItem("分段浮块", "空白输入与拖拽合并自动编号", R.drawable.ic_snippet, CoolTint, Destination.Snippets, EdgeAction.SnippetBlocks),
-    ToolItem("跨设备发送", "暂未开放", R.drawable.design_send, Color(0xFFE7EFFC), null)
-)
-internal val sidebarTools = quickTools.filter { it.edge != null }
 
 @Composable
 internal fun Copy(
@@ -117,6 +93,16 @@ internal fun Glyph(id: Int, modifier: Modifier = Modifier, tint: Color? = null) 
         contentScale = ContentScale.Fit,
         colorFilter = tint?.let { ColorFilter.tint(it) }
     )
+}
+
+@Composable
+internal fun ExtensionGlyph(spec: ExtensionIconSpec, modifier: Modifier = Modifier, tint: Color? = null) {
+    when (spec) {
+        is ExtensionIconSpec.Drawable -> Glyph(spec.resId, modifier, tint)
+        is ExtensionIconSpec.Emoji -> Copy(spec.glyph, 16, 18, tint ?: Ink)
+        is ExtensionIconSpec.Preset, is ExtensionIconSpec.AssetFile ->
+            Glyph(R.drawable.design_layers, modifier, tint)
+    }
 }
 
 internal fun Modifier.tile(radius: Int, color: Color = Color.White) =
@@ -188,9 +174,9 @@ internal fun ToolSidebarToggleCard(
 
 @Composable
 internal fun AppShell(
-    page: Destination,
-    navigate: (Destination) -> Unit,
-    pageContent: @Composable (Destination) -> Unit
+    page: AppRoute,
+    navigate: (AppRoute) -> Unit,
+    pageContent: @Composable (AppRoute) -> Unit
 ) {
     Box(
         Modifier.fillMaxSize().background(PageColor).safeDrawingPadding(),
@@ -201,7 +187,7 @@ internal fun AppShell(
                 pageContent(page)
             }
             AnimatedVisibility(
-                visible = page in PrimaryTabs,
+                visible = page in AppRoute.PrimaryTabs,
                 enter = fadeIn(tween(160)) + slideInVertically(spring(dampingRatio = 0.85f, stiffness = 500f)) { it / 2 },
                 exit = fadeOut(tween(120)) + slideOutVertically(tween(140)) { it / 2 }
             ) {
@@ -212,8 +198,9 @@ internal fun AppShell(
 }
 
 @Composable
-private fun BottomTabBar(selectedTab: Destination, onSelect: (Destination) -> Unit) {
-    val selectedIndex = PrimaryTabs.indexOf(selectedTab).coerceAtLeast(0)
+private fun BottomTabBar(selectedTab: AppRoute, onSelect: (AppRoute) -> Unit) {
+    val tabs = AppRoute.PrimaryTabs
+    val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
     val icons = listOf(R.drawable.design_tools, R.drawable.design_monitor, R.drawable.design_layers)
     BoxWithConstraints(
         Modifier
@@ -225,7 +212,7 @@ private fun BottomTabBar(selectedTab: Destination, onSelect: (Destination) -> Un
             .selectableGroup()
     ) {
         val spacing = 6.dp
-        val tabWidth = (maxWidth - spacing * (PrimaryTabs.size - 1)) / PrimaryTabs.size
+        val tabWidth = (maxWidth - spacing * (tabs.size - 1)) / tabs.size
         val indicatorOffset by animateDpAsState(
             targetValue = (tabWidth + spacing) * selectedIndex,
             animationSpec = spring(dampingRatio = 0.8f, stiffness = 520f),
@@ -242,7 +229,7 @@ private fun BottomTabBar(selectedTab: Destination, onSelect: (Destination) -> Un
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(spacing)
         ) {
-            PrimaryTabs.forEachIndexed { i, tab ->
+            tabs.forEachIndexed { i, tab ->
                 val selected = tab == selectedTab
                 val iconScale by animateFloatAsState(
                     targetValue = if (selected) 1.08f else 0.96f,
@@ -272,7 +259,7 @@ private fun BottomTabBar(selectedTab: Destination, onSelect: (Destination) -> Un
                     Glyph(icons[i], Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale })
                     Spacer(Modifier.height(3.dp))
                     Copy(
-                        text = if (tab == Destination.Tools) "工具" else tab.title,
+                        text = if (tab == AppRoute.Tools) "工具" else ExtensionRegistry.titleFor(tab),
                         size = 11,
                         line = 14,
                         color = labelColor,
@@ -286,12 +273,13 @@ private fun BottomTabBar(selectedTab: Destination, onSelect: (Destination) -> Un
 
 @Composable
 internal fun PageScrollColumn(
-    page: Destination,
+    page: AppRoute,
     back: () -> Unit,
     openSettings: () -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val topInset = with(LocalDensity.current) { WindowInsets.safeDrawing.getTop(this).toDp() }
+    val title = ExtensionRegistry.titleFor(page)
     Column(
         Modifier
             .fillMaxSize()
@@ -300,14 +288,14 @@ internal fun PageScrollColumn(
     ) {
         Spacer(Modifier.height((34.dp - topInset).coerceIn(8.dp, 18.dp)))
         when {
-            page == Destination.Tools -> {
+            page == AppRoute.Tools -> {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Copy(page.title, 28, 36, weight = FontWeight.Bold)
+                        Copy(title, 28, 36, weight = FontWeight.Bold)
                         Spacer(Modifier.height(2.dp))
                         Copy("跨应用常亮、抓屏贴图与分段浮块", 12, 16, Secondary)
                     }
@@ -325,8 +313,8 @@ internal fun PageScrollColumn(
                 }
                 Spacer(Modifier.height(14.dp))
             }
-            page in PrimaryTabs -> {
-                Copy(page.title, 28, 36, weight = FontWeight.Bold)
+            page in AppRoute.PrimaryTabs -> {
+                Copy(title, 28, 36, weight = FontWeight.Bold)
                 Spacer(Modifier.height(14.dp))
             }
             else -> {
@@ -346,7 +334,7 @@ internal fun PageScrollColumn(
                         Glyph(R.drawable.design_chevron, Modifier.rotate(180f))
                     }
                     Spacer(Modifier.width(12.dp))
-                    Copy(page.title, 22, 28, weight = FontWeight.Bold)
+                    Copy(title, 22, 28, weight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(14.dp))
             }
@@ -420,7 +408,8 @@ internal fun ToolsHome(
     enabled: Boolean,
     left: Boolean,
     edgeOffset: Float,
-    enabledSidebarActions: Set<EdgeAction>,
+    visibleSidebarExtensions: List<ExtensionDescriptor>,
+    homePinnedExtensions: List<ExtensionDescriptor>,
     deadline: Long,
     totalMs: Long,
     defaultTime: Int,
@@ -438,83 +427,96 @@ internal fun ToolsHome(
     onSpawnSnippet: () -> Unit,
     onAddAnotherSnippet: () -> Unit,
     onHideSnippets: () -> Unit,
-    open: (Destination) -> Unit
+    open: (AppRoute) -> Unit
 ) {
     val remainingMs = rememberRemainingMs(deadline)
     val active = deadline > 0L && remainingMs > 0L
     val remainingSeconds = (remainingMs + 999L) / 1000L
     val progress = if (active && totalMs > 0L) (remainingMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f) else 0f
+    val runningIds = buildSet {
+        if (active) add(BuiltInExtensionIds.KeepAwake)
+        if (hasReference) add(BuiltInExtensionIds.ReferenceImage)
+        if (snippetsVisible && snippetCount > 0) add(BuiltInExtensionIds.SnippetBlocks)
+    }
 
     PreviewCard(
         enabled = enabled,
         left = left,
         edgeOffset = edgeOffset,
-        enabledSidebarActions = enabledSidebarActions,
-        active = active,
-        hasReference = hasReference,
-        hasSnippets = snippetsVisible && snippetCount > 0,
+        visibleSidebarExtensions = visibleSidebarExtensions,
+        runningExtensionIds = runningIds,
         onToggleSidebar = onToggleSidebar,
         onChangeLeft = onChangeLeft,
-        onClick = { open(Destination.Layout) }
+        onClick = { open(AppRoute.Layout) }
     )
 
     SectionTitle("快捷工具", top = 18)
     Column(Modifier.fillMaxWidth().tile(18).border(1.dp, Color(0xFFECEAF3), RoundedCornerShape(18.dp))) {
-        quickTools.forEachIndexed { index, tool ->
+        homePinnedExtensions.forEachIndexed { index, ext ->
             if (index > 0) {
                 Box(Modifier.fillMaxWidth().padding(start = 60.dp, end = 16.dp).height(1.dp).background(Line))
             }
-            when (tool.page) {
-                Destination.Timer -> KeepAwakeToolRow(
-                    tool = tool,
+            when (ext.id) {
+                BuiltInExtensionIds.KeepAwake -> KeepAwakeToolRow(
+                    tool = ext,
                     active = active,
                     remainingSeconds = remainingSeconds,
                     progress = progress,
                     defaultTime = defaultTime,
-                    onOpen = { open(Destination.Timer) },
+                    onOpen = { open(AppRoute.ExtensionDetail(ext.id)) },
                     onQuickStart = { onQuickStart(defaultTime) },
                     onQuickExtend = { onQuickExtend(300) },
                     onQuickStop = onQuickStop
                 )
-                Destination.Reference -> ReferenceToolRow(
-                    tool = tool,
+                BuiltInExtensionIds.ReferenceImage -> ReferenceToolRow(
+                    tool = ext,
                     hasReference = hasReference,
-                    onOpen = { open(Destination.Reference) },
+                    onOpen = { open(AppRoute.ExtensionDetail(ext.id)) },
                     onCaptureScreen = onCaptureScreen,
                     onPick = onPickReference,
                     onClose = onCloseReference
                 )
-                Destination.Snippets -> SnippetToolRow(
-                    tool = tool,
+                BuiltInExtensionIds.SnippetBlocks -> SnippetToolRow(
+                    tool = ext,
                     snippetCount = snippetCount,
                     snippetsVisible = snippetsVisible,
-                    onOpen = { open(Destination.Snippets) },
+                    onOpen = { open(AppRoute.ExtensionDetail(ext.id)) },
                     onSpawn = onSpawnSnippet,
                     onAddMore = onAddAnotherSnippet,
                     onHide = onHideSnippets
                 )
                 else -> ItemRow(
-                    title = tool.name,
-                    subtitle = tool.detail,
-                    icon = tool.icon,
-                    tint = tool.tint,
-                    onClick = tool.page?.let { dest -> { open(dest) } }
+                    title = ext.name,
+                    subtitle = ext.summary,
+                    iconSpec = ext.icon,
+                    tint = ext.accentTint,
+                    onClick = { open(AppRoute.ExtensionDetail(ext.id)) }
                 )
             }
         }
+        if (homePinnedExtensions.isNotEmpty()) {
+            Box(Modifier.fillMaxWidth().padding(start = 60.dp, end = 16.dp).height(1.dp).background(Line))
+        }
+        ItemRow(
+            title = "跨设备发送",
+            subtitle = "暂未开放",
+            icon = R.drawable.design_send,
+            tint = Color(0xFFE7EFFC),
+            onClick = null
+        )
     }
 
     SectionTitle("已连接设备", top = 18)
     Column(Modifier.fillMaxWidth().tile(18).border(1.dp, Color(0xFFECEAF3), RoundedCornerShape(18.dp))) {
         ItemRow("暂无已连接设备", "0 台在线 · 点击查看状态", R.drawable.design_monitor, Color(0xFFF0EFF5), height = 64) {
-            open(Destination.Devices)
+            open(AppRoute.Devices)
         }
     }
 }
 
 @Composable
 private fun KeepAwakeToolRow(
-    tool: ToolItem,
+    tool: ExtensionDescriptor,
     active: Boolean,
     remainingSeconds: Long,
     progress: Float,
@@ -543,8 +545,8 @@ private fun KeepAwakeToolRow(
                 .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(40.dp).tile(13, if (active) Color(0xFFFFE8BD) else tool.tint), contentAlignment = Alignment.Center) {
-                Glyph(tool.icon)
+            Box(Modifier.size(40.dp).tile(13, if (active) Color(0xFFFFE8BD) else tool.accentTint), contentAlignment = Alignment.Center) {
+                ExtensionGlyph(tool.icon)
             }
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -604,7 +606,7 @@ private fun KeepAwakeToolRow(
 
 @Composable
 private fun ReferenceToolRow(
-    tool: ToolItem,
+    tool: ExtensionDescriptor,
     hasReference: Boolean,
     onOpen: () -> Unit,
     onCaptureScreen: () -> Unit,
@@ -626,10 +628,10 @@ private fun ReferenceToolRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(40.dp).tile(13, if (hasReference) Color(0xFFE3DAF7) else tool.tint),
+            Modifier.size(40.dp).tile(13, if (hasReference) Color(0xFFE3DAF7) else tool.accentTint),
             contentAlignment = Alignment.Center
         ) {
-            Glyph(tool.icon, Modifier.size(21.dp))
+            ExtensionGlyph(tool.icon, Modifier.size(21.dp))
         }
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -683,7 +685,7 @@ private fun ReferenceToolRow(
 
 @Composable
 private fun SnippetToolRow(
-    tool: ToolItem,
+    tool: ExtensionDescriptor,
     snippetCount: Int,
     snippetsVisible: Boolean,
     onOpen: () -> Unit,
@@ -707,10 +709,10 @@ private fun SnippetToolRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(40.dp).tile(13, if (active) Color(0xFFDDE7FC) else tool.tint),
+            Modifier.size(40.dp).tile(13, if (active) Color(0xFFDDE7FC) else tool.accentTint),
             contentAlignment = Alignment.Center
         ) {
-            Glyph(tool.icon, Modifier.size(21.dp))
+            ExtensionGlyph(tool.icon, Modifier.size(21.dp))
         }
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -729,7 +731,7 @@ private fun SnippetToolRow(
             }
             Spacer(Modifier.height(3.dp))
             Copy(
-                text = if (active) "点 + 增建，拖入目标块自动编为一、二、三、" else tool.detail,
+                text = if (active) "点 + 增建，拖入目标块自动编为一、二、三、" else tool.summary,
                 size = 12,
                 line = 16,
                 color = Secondary
@@ -782,6 +784,23 @@ internal fun ItemRow(
     tint: Color,
     height: Int = 62,
     onClick: (() -> Unit)? = null
+) = ItemRow(
+    title = title,
+    subtitle = subtitle,
+    iconSpec = ExtensionIconSpec.Drawable(icon),
+    tint = tint,
+    height = height,
+    onClick = onClick
+)
+
+@Composable
+internal fun ItemRow(
+    title: String,
+    subtitle: String,
+    iconSpec: ExtensionIconSpec,
+    tint: Color,
+    height: Int = 62,
+    onClick: (() -> Unit)? = null
 ) {
     val interactive = if (onClick == null) Modifier else {
         Modifier.tactileClickable(scaleDown = 0.98f, haptic = HapticKind.Tap, onClick = onClick)
@@ -795,7 +814,7 @@ internal fun ItemRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.size(38.dp).tile(12, tint), contentAlignment = Alignment.Center) {
-            Glyph(icon, Modifier.size(21.dp))
+            ExtensionGlyph(iconSpec, Modifier.size(21.dp))
         }
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             Copy(title, 15, 20, if (onClick == null) Secondary else Ink, FontWeight.Medium)
@@ -811,10 +830,8 @@ internal fun PreviewCard(
     enabled: Boolean,
     left: Boolean,
     edgeOffset: Float = DEFAULT_EDGE_OFFSET_Y,
-    enabledSidebarActions: Set<EdgeAction> = EdgeAction.entries.toSet(),
-    active: Boolean = false,
-    hasReference: Boolean = false,
-    hasSnippets: Boolean = false,
+    visibleSidebarExtensions: List<ExtensionDescriptor> = BuiltInExtensions.all,
+    runningExtensionIds: Set<ExtensionId> = emptySet(),
     onToggleSidebar: ((Boolean) -> Unit)? = null,
     onChangeLeft: ((Boolean) -> Unit)? = null,
     onClick: (() -> Unit)? = null
@@ -884,7 +901,7 @@ internal fun PreviewCard(
             Row(verticalAlignment = Alignment.Bottom) {
                 Copy("侧边栏", 22, 28, weight = FontWeight.Bold)
                 Spacer(Modifier.width(8.dp))
-                Copy("${enabledSidebarActions.size} 个启用工具", 12, 18, Secondary)
+                Copy("${visibleSidebarExtensions.size} 个启用工具", 12, 18, Secondary)
             }
             Spacer(Modifier.height(10.dp))
             Row(
@@ -915,10 +932,8 @@ internal fun PreviewCard(
                 enabled = enabled,
                 left = left,
                 edgeOffset = edgeOffset,
-                enabledSidebarActions = enabledSidebarActions,
-                activeTimer = active,
-                hasReference = hasReference,
-                hasSnippets = hasSnippets
+                visibleSidebarExtensions = visibleSidebarExtensions,
+                runningExtensionIds = runningExtensionIds
             )
         }
     }
@@ -929,14 +944,14 @@ private fun MiniPhone(
     enabled: Boolean,
     left: Boolean,
     edgeOffset: Float,
-    enabledSidebarActions: Set<EdgeAction>,
-    activeTimer: Boolean,
-    hasReference: Boolean,
-    hasSnippets: Boolean
+    visibleSidebarExtensions: List<ExtensionDescriptor>,
+    runningExtensionIds: Set<ExtensionId>
 ) {
     val normalizedHeight = ((edgeOffset - MIN_EDGE_OFFSET_Y) / (MAX_EDGE_OFFSET_Y - MIN_EDGE_OFFSET_Y)).coerceIn(0f, 1f)
-    val shownList = EdgeAction.entries.filter { it in enabledSidebarActions }
-    val railHeight = when (shownList.size) {
+    val overflow = visibleSidebarExtensions.size > 3
+    val renderedSlots = if (overflow) visibleSidebarExtensions.take(2) else visibleSidebarExtensions
+    val slotCount = if (overflow) 3 else renderedSlots.size
+    val railHeight = when (slotCount) {
         0, 1 -> 38.dp
         2 -> 62.dp
         else -> 82.dp
@@ -971,7 +986,7 @@ private fun MiniPhone(
         animationSpec = spring(dampingRatio = 0.75f, stiffness = 460f),
         label = "miniRailScale"
     )
-    val anyActive = activeTimer || hasReference || hasSnippets
+    val anyActive = runningExtensionIds.isNotEmpty()
 
     Box(
         Modifier
@@ -1020,31 +1035,37 @@ private fun MiniPhone(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            if (shownList.isEmpty()) {
+            if (renderedSlots.isEmpty()) {
                 Glyph(R.drawable.rail_adjust, Modifier.size(13.dp), tint = Purple)
             } else {
-                shownList.forEachIndexed { index, action ->
+                renderedSlots.forEachIndexed { index, ext ->
                     if (index > 0) {
                         Spacer(Modifier.height(2.dp))
                         Box(Modifier.size(17.dp, 1.dp).background(Line))
                         Spacer(Modifier.height(2.dp))
                     }
-                    val lit = when (action) {
-                        EdgeAction.KeepAwake -> activeTimer
-                        EdgeAction.ReferenceImage -> hasReference
-                        EdgeAction.SnippetBlocks -> hasSnippets
-                    }
+                    val lit = ext.id in runningExtensionIds
                     Box(
                         Modifier
                             .size(21.dp)
                             .tile(6, if (lit) PurpleSoft else Color.Transparent),
                         contentAlignment = Alignment.Center
                     ) {
-                        when (action) {
-                            EdgeAction.KeepAwake -> Glyph(R.drawable.design_mini_sun)
-                            EdgeAction.ReferenceImage -> Glyph(R.drawable.ic_crop, Modifier.size(12.dp))
-                            EdgeAction.SnippetBlocks -> Glyph(R.drawable.ic_snippet, Modifier.size(12.dp))
-                        }
+                        val iconModifier = if (ext.id == BuiltInExtensionIds.KeepAwake) Modifier else Modifier.size(12.dp)
+                        ExtensionGlyph(ext.miniSidebarIcon, iconModifier)
+                    }
+                }
+                if (overflow) {
+                    Spacer(Modifier.height(2.dp))
+                    Box(Modifier.size(17.dp, 1.dp).background(Line))
+                    Spacer(Modifier.height(2.dp))
+                    Box(
+                        Modifier
+                            .size(21.dp)
+                            .tile(6, PurpleSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Copy("+${visibleSidebarExtensions.size - 2}", 8, 10, Purple, FontWeight.SemiBold, tabular = true)
                     }
                 }
             }

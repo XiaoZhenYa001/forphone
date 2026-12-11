@@ -8,7 +8,6 @@ import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -16,13 +15,14 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.animation.doOnEnd
+import com.example.forphone.ext.host.TactileBinder
+import com.example.forphone.ext.host.TactilePalette
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -44,13 +44,15 @@ internal class FloatingKeepAwake(
 ) {
     private val ctx = ContextThemeWrapper(context, android.R.style.Theme_Material_Light_NoActionBar)
     private val wm = ctx.getSystemService(WindowManager::class.java)
-    private val ink = Color.rgb(52, 43, 66)
-    private val paper = Color.rgb(251, 250, 255)
-    private val lilac = Color.rgb(238, 232, 246)
-    private val accent = 0xFF5843A4.toInt()
-    private val glide = PathInterpolator(0.24f, 0.84f, 0.16f, 1f)
+    private val paper = TactilePalette.PAPER
+    private val lilac = TactilePalette.LILAC
+    private val accent = TactilePalette.ACCENT
+    private val glide = TactileBinder.GLIDE
 
     var mode: KeepAwakeFloatMode = KeepAwakeFloatMode.NONE
+        private set
+
+    var lastInteractionUptimeMs: Long = 0L
         private set
 
     private var until = 0L
@@ -110,6 +112,7 @@ internal class FloatingKeepAwake(
         totalMs: Long
     ) {
         root.removeCallbacks(autoDismissReceipt)
+        lastInteractionUptimeMs = SystemClock.uptimeMillis()
         until = deadline
         sessionTotalMs = totalMs
         if (initialScreenX != null && initialScreenY != null && !hasPosition) {
@@ -122,11 +125,19 @@ internal class FloatingKeepAwake(
 
     fun focusOrExpand() {
         if (!isShowing) return
+        lastInteractionUptimeMs = SystemClock.uptimeMillis()
         if (mode == KeepAwakeFloatMode.CAPSULE) {
             switchToMode(KeepAwakeFloatMode.EXPANDED, pulse = true)
         } else {
             pulseAttention()
         }
+    }
+
+    /** Used by OverlayHostManager when concurrent floating window limit is reached. */
+    fun collapseToCapsuleIfExpanded(): Boolean {
+        if (!isShowing || mode != KeepAwakeFloatMode.EXPANDED || until <= 0L) return false
+        switchToMode(KeepAwakeFloatMode.CAPSULE, pulse = false)
+        return true
     }
 
     fun sync(deadline: Long, totalMs: Long) {
@@ -298,32 +309,19 @@ internal class FloatingKeepAwake(
 
     private fun updateLiveReadouts(leftMs: Long) {
         miniTimeView?.text = formatCountdownClock((leftMs + 999L) / 1000L)
-        val track = progressTrack
         val fill = progressFill
-        if (track != null && fill != null && sessionTotalMs > 0L) {
+        if (fill != null && sessionTotalMs > 0L) {
             val fraction = (leftMs.toFloat() / sessionTotalMs.toFloat()).coerceIn(0f, 1f)
-            val totalW = track.width.takeIf { it > 0 } ?: ctx.dp(158)
-            val targetW = (totalW * fraction).roundToInt().coerceAtLeast(if (leftMs > 0L) ctx.dp(3) else 0)
-            if (fill.layoutParams.width != targetW) {
-                fill.layoutParams = fill.layoutParams.apply { width = targetW }
-            }
+            fill.pivotX = 0f
+            fill.scaleX = if (leftMs > 0L) fraction.coerceAtLeast(0.02f) else 0f
         }
     }
 
-    private fun shape(color: Int, radius: Int, strokeColor: Int = 0) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = ctx.dp(radius).toFloat()
-        if (strokeColor != 0) setStroke(ctx.dp(1).coerceAtLeast(1), strokeColor)
-    }
+    private fun shape(color: Int, radius: Int, strokeColor: Int = 0) =
+        TactileBinder.shape(ctx, color, radius, strokeColor)
 
-    private fun label(value: String, size: Float = 13f, tabular: Boolean = false) = TextView(ctx).apply {
-        text = value
-        textSize = size
-        gravity = Gravity.CENTER
-        setTextColor(ink)
-        includeFontPadding = false
-        if (tabular) fontFeatureSettings = "tnum"
-    }
+    private fun label(value: String, size: Float = 13f, tabular: Boolean = false) =
+        TactileBinder.label(ctx, value, size, tabular)
 
     private fun <T : View> bindTactile(
         view: T,
@@ -333,29 +331,17 @@ internal class FloatingKeepAwake(
         scaleDown: Float = 0.93f,
         haptic: HapticKind = HapticKind.Tap,
         onClick: () -> Unit
-    ): T {
-        view.isClickable = true
-        view.isFocusable = true
-        view.isHapticFeedbackEnabled = true
-        if (normalColor != null) view.background = shape(normalColor, radiusDp)
-        view.setOnTouchListener { v, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> if (v.isEnabled) {
-                    v.animate().scaleX(scaleDown).scaleY(scaleDown).setDuration(85).setInterpolator(glide).start()
-                    if (pressedColor != null) v.background = shape(pressedColor, radiusDp)
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(145).setInterpolator(glide).start()
-                    if (normalColor != null) v.background = shape(normalColor, radiusDp)
-                }
-            }
-            false
-        }
-        view.setOnClickListener {
-            Haptics.perform(it, haptic)
-            onClick()
-        }
-        return view
+    ): T = TactileBinder.bind(
+        view = view,
+        ctx = ctx,
+        normalColor = normalColor,
+        pressedColor = pressedColor,
+        radiusDp = radiusDp,
+        scaleDown = scaleDown,
+        haptic = haptic
+    ) {
+        lastInteractionUptimeMs = SystemClock.uptimeMillis()
+        onClick()
     }
 
     private fun renderContent() {
@@ -460,8 +446,11 @@ internal class FloatingKeepAwake(
             col.addView(countdown, LinearLayout.LayoutParams(-1, ctx.dp(54)).apply { topMargin = ctx.dp(5) })
 
             val track = FrameLayout(ctx).apply { background = shape(0xFFECE7F6.toInt(), 2) }
-            val fill = View(ctx).apply { background = shape(accent, 2) }
-            track.addView(fill, FrameLayout.LayoutParams(ctx.dp(158), -1))
+            val fill = View(ctx).apply {
+                background = shape(accent, 2)
+                pivotX = 0f
+            }
+            track.addView(fill, FrameLayout.LayoutParams(-1, -1))
             progressTrack = track
             progressFill = fill
             col.addView(track, LinearLayout.LayoutParams(-1, ctx.dp(3)).apply { topMargin = ctx.dp(5) })
@@ -691,6 +680,7 @@ internal class FloatingKeepAwake(
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (dragging) {
                         dragging = false
+                        lastInteractionUptimeMs = SystemClock.uptimeMillis()
                         surface?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(135)?.setInterpolator(glide)?.start()
                         Haptics.gestureEnd(this)
                     }

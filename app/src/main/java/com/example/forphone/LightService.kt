@@ -14,6 +14,20 @@ import android.os.*
 import android.provider.Settings
 import android.view.WindowManager
 import android.widget.Toast
+import com.example.forphone.ext.host.AppRoute
+import com.example.forphone.ext.host.BackgroundHostManager
+import com.example.forphone.ext.host.BuiltInKeepAwakeSlot
+import com.example.forphone.ext.host.BuiltInReferenceSlot
+import com.example.forphone.ext.host.BuiltInSnippetSlot
+import com.example.forphone.ext.host.KeepAwakeManagedOverlay
+import com.example.forphone.ext.host.OverlayHostManager
+import com.example.forphone.ext.host.ReferenceManagedOverlay
+import com.example.forphone.ext.host.SidebarSlotProvider
+import com.example.forphone.ext.host.SnippetManagedOverlay
+import com.example.forphone.ext.model.BuiltInExtensionIds
+import com.example.forphone.ext.model.ExtensionId
+import com.example.forphone.ext.registry.ExtensionPrefsStore
+import com.example.forphone.ext.registry.ExtensionRegistry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.max
@@ -24,14 +38,14 @@ class LightService : Service() {
         private const val CHANNEL = "screen_on"
         private const val NOTICE = 1
         private const val START = "start_timer"
-        private const val EXTEND = "extend_timer"
-        private const val STOP = "stop_timer"
+        internal const val ACTION_EXTEND = "extend_timer"
+        internal const val ACTION_STOP = "stop_timer"
         private const val HIDE = "hide_sidebar"
         private const val PIN_REF = "pin_reference"
-        private const val CLOSE_REF = "close_reference"
+        internal const val ACTION_CLOSE_REF = "close_reference"
         private const val SHOW_SNIPPETS = "show_snippets"
         private const val ADD_SNIPPET = "add_snippet"
-        private const val HIDE_SNIPPETS = "hide_snippets"
+        internal const val ACTION_HIDE_SNIPPETS = "hide_snippets"
         private const val CLEAR_SNIPPETS = "clear_snippets"
         private const val CAPTURE_ONCE = "capture_screen_once"
 
@@ -45,13 +59,13 @@ class LightService : Service() {
 
         internal fun reconcile(context: Context) = send(context, null)
         internal fun start(context: Context, seconds: Int) = send(context, START, seconds)
-        internal fun extend(context: Context, deltaSeconds: Int) = send(context, EXTEND, deltaSeconds)
-        internal fun stop(context: Context) = send(context, STOP)
+        internal fun extend(context: Context, deltaSeconds: Int) = send(context, ACTION_EXTEND, deltaSeconds)
+        internal fun stop(context: Context) = send(context, ACTION_STOP)
         internal fun pinReference(context: Context) = send(context, PIN_REF)
-        internal fun closeReference(context: Context) = send(context, CLOSE_REF)
+        internal fun closeReference(context: Context) = send(context, ACTION_CLOSE_REF)
         internal fun showOrSpawnSnippet(context: Context) = send(context, SHOW_SNIPPETS)
         internal fun spawnAdditionalSnippet(context: Context) = send(context, ADD_SNIPPET)
-        internal fun hideSnippets(context: Context) = send(context, HIDE_SNIPPETS)
+        internal fun hideSnippets(context: Context) = send(context, ACTION_HIDE_SNIPPETS)
         internal fun clearSnippets(context: Context) = send(context, CLEAR_SNIPPETS)
 
         internal fun captureScreenOnce(context: Context, resultCode: Int, data: Intent) {
@@ -71,19 +85,21 @@ class LightService : Service() {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private val expire = Runnable { endSession(); refresh() }
-    private var lock: PowerManager.WakeLock? = null
+    private val overlayHost = OverlayHostManager()
+    private val backgroundHost = BackgroundHostManager()
+    private val sidebarSlots = linkedMapOf<ExtensionId, SidebarSlotProvider>()
+
+    private lateinit var keepAwakeOverlay: KeepAwakeManagedOverlay
+    private lateinit var referenceOverlay: ReferenceManagedOverlay
+    private lateinit var snippetOverlay: SnippetManagedOverlay
+
     private var sidebar: LightSidebar? = null
-    private var floatingKeepAwake: FloatingKeepAwake? = null
-    private var referenceOverlay: ReferenceOverlay? = null
-    private var snippetManager: SnippetOverlayManager? = null
     private var capturingScreen = false
 
     private val screenOff = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             sidebar?.collapse()
-            floatingKeepAwake?.removeImmediate()
-            endSession()
+            overlayHost.dispatchScreenOff(this@LightService)
             refresh()
         }
     }
@@ -91,6 +107,7 @@ class LightService : Service() {
     private val overlayChanged = AppOpsManager.OnOpChangedListener { _, _ ->
         main.post {
             if (!Settings.canDrawOverlays(this)) {
+                overlayHost.dispatchPermissionRevoked(this)
                 refresh()
             }
         }
@@ -98,7 +115,54 @@ class LightService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        ExtensionPrefsStore.ensureMigrated(this)
         SnippetStore.ensureLoaded(this)
+
+        keepAwakeOverlay = KeepAwakeManagedOverlay(
+            serviceContext = this,
+            mainHandler = main,
+            endTimeFlow = endTime,
+            sessionMsFlow = sessionMs,
+            onRequestRefresh = { refresh() },
+            onBeforeOpenExpanded = {
+                overlayHost.enforceConcurrentFloatingLimit(BuiltInExtensionIds.KeepAwake)
+            }
+        )
+        referenceOverlay = ReferenceManagedOverlay(onRequestRefresh = { refresh() })
+        snippetOverlay = SnippetManagedOverlay(serviceContext = this, onRequestRefresh = { refresh() })
+
+        overlayHost.register(keepAwakeOverlay)
+        overlayHost.register(referenceOverlay)
+        overlayHost.register(snippetOverlay)
+
+        sidebarSlots[BuiltInExtensionIds.KeepAwake] = BuiltInKeepAwakeSlot(
+            keepAwakeOverlay = keepAwakeOverlay,
+            onStart = { keepAwakeOverlay.beginSession(it); refresh() },
+            onExtend = { keepAwakeOverlay.extendSession(it); refresh() },
+            onStop = { keepAwakeOverlay.endSession(); refresh() }
+        )
+        sidebarSlots[BuiltInExtensionIds.ReferenceImage] = BuiltInReferenceSlot(
+            onCloseReference = {
+                ReferenceStore.clearActive()
+                refresh()
+            }
+        )
+        sidebarSlots[BuiltInExtensionIds.SnippetBlocks] = BuiltInSnippetSlot(
+            onSpawnSnippet = {
+                overlayHost.enforceConcurrentFloatingLimit(BuiltInExtensionIds.SnippetBlocks)
+                SnippetStore.showOrSpawnFirst(this)
+                refresh()
+            },
+            onHideSnippets = {
+                SnippetStore.hideAllOverlays()
+                refresh()
+            },
+            onClearSnippets = {
+                SnippetStore.clearAll(this)
+                refresh()
+            }
+        )
+
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "ForPhone 贴边与浮层服务", NotificationManager.IMPORTANCE_LOW)
         )
@@ -130,19 +194,25 @@ class LightService : Service() {
 
         promoteForeground(includeMediaProjection = false)
         when (action) {
-            START -> beginSession(intent.getIntExtra(DURATION, 0))
-            EXTEND -> extendSession(intent.getIntExtra(DURATION, 0))
-            STOP -> endSession()
+            START -> keepAwakeOverlay.beginSession(intent.getIntExtra(DURATION, 0))
+            ACTION_EXTEND -> keepAwakeOverlay.extendSession(intent.getIntExtra(DURATION, 0))
+            ACTION_STOP -> keepAwakeOverlay.endSession()
             HIDE -> options().edit().putBoolean(SIDEBAR, false).apply()
-            PIN_REF -> Unit
-            CLOSE_REF -> ReferenceStore.clearActive()
+            PIN_REF -> overlayHost.enforceConcurrentFloatingLimit(BuiltInExtensionIds.ReferenceImage)
+            ACTION_CLOSE_REF -> ReferenceStore.clearActive()
             SHOW_SNIPPETS -> {
-                if (ensureOverlayAllowed()) SnippetStore.showOrSpawnFirst(this)
+                if (ensureOverlayAllowed()) {
+                    overlayHost.enforceConcurrentFloatingLimit(BuiltInExtensionIds.SnippetBlocks)
+                    SnippetStore.showOrSpawnFirst(this)
+                }
             }
             ADD_SNIPPET -> {
-                if (ensureOverlayAllowed()) SnippetStore.spawnNewAfter(this)
+                if (ensureOverlayAllowed()) {
+                    overlayHost.enforceConcurrentFloatingLimit(BuiltInExtensionIds.SnippetBlocks)
+                    SnippetStore.spawnNewAfter(this)
+                }
             }
-            HIDE_SNIPPETS -> SnippetStore.hideAllOverlays()
+            ACTION_HIDE_SNIPPETS -> SnippetStore.hideAllOverlays()
             CLEAR_SNIPPETS -> SnippetStore.clearAll(this)
         }
         refresh()
@@ -171,9 +241,7 @@ class LightService : Service() {
 
     private fun setAllOverlaysHidden(hidden: Boolean) {
         sidebar?.setTemporarilyHidden(hidden)
-        floatingKeepAwake?.setTemporarilyHidden(hidden)
-        referenceOverlay?.setTemporarilyHidden(hidden)
-        snippetManager?.setTemporarilyHidden(hidden)
+        overlayHost.setAllTemporarilyHidden(hidden)
     }
 
     /**
@@ -254,7 +322,6 @@ class LightService : Service() {
             }
         }, main)
 
-        // Wait briefly for compositor to flush hidden overlays before starting virtual display
         main.postDelayed({
             if (completed) return@postDelayed
             try {
@@ -289,165 +356,47 @@ class LightService : Service() {
         refresh()
     }
 
-    @Suppress("DEPRECATION")
-    private fun beginSession(seconds: Int) {
-        if (seconds !in 1..MAX_SECONDS || lock != null) return
-        val power = getSystemService(PowerManager::class.java)
-        if (!power.isInteractive) return
-        if (!power.isWakeLockLevelSupported(PowerManager.SCREEN_BRIGHT_WAKE_LOCK)) {
-            Toast.makeText(this, "此设备不支持跨应用常亮", Toast.LENGTH_LONG).show()
-            return
-        }
-        val duration = seconds * 1000L
-        val until = SystemClock.elapsedRealtime() + duration
-        lock = power.newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK, "ForPhone:ScreenOn").apply {
-            setReferenceCounted(false)
-            acquire(duration)
-        }
-        sessionMs.value = duration
-        endTime.value = until
-        main.postDelayed(expire, duration)
+    private fun orderedSidebarSlots(): List<SidebarSlotProvider> {
+        ExtensionPrefsStore.reload(this)
+        val prefs = ExtensionPrefsStore.snapshot.value
+        return ExtensionRegistry.orderedSidebarExtensions(prefs).mapNotNull { sidebarSlots[it.id] }
     }
 
-    private fun extendSession(deltaSeconds: Int) {
-        val heldLock = lock ?: return
-        val currentUntil = endTime.value
-        if (currentUntil <= 0L || deltaSeconds == 0) return
-        val power = getSystemService(PowerManager::class.java)
-        if (!power.isInteractive) return
-        val now = SystemClock.elapsedRealtime()
-        val remainingMs = (currentUntil - now).coerceAtLeast(0L)
-        val updatedLeftMs = (remainingMs + deltaSeconds * 1000L).coerceIn(1000L, MAX_SECONDS * 1000L)
-        val updatedUntil = now + updatedLeftMs
-        main.removeCallbacks(expire)
-        heldLock.acquire(updatedLeftMs)
-        sessionMs.value = maxOf(updatedLeftMs, sessionMs.value + deltaSeconds * 1000L)
-        endTime.value = updatedUntil
-        main.postDelayed(expire, updatedLeftMs)
-    }
-
-    private fun endSession() {
-        main.removeCallbacks(expire)
-        lock?.let { if (it.isHeld) it.release() }
-        lock = null
-        endTime.value = 0L
-        sessionMs.value = 0L
-    }
-
-    private fun ensureFloatingKeepAwake(): FloatingKeepAwake {
-        return floatingKeepAwake ?: FloatingKeepAwake(
-            context = this,
-            onStart = { beginSession(it); refresh() },
-            onExtend = { extendSession(it); refresh() },
-            onStop = { endSession(); refresh() },
-            onDismissed = { refresh() }
-        ).also { floatingKeepAwake = it }
+    private fun openAppRoute(route: AppRoute) {
+        val launch = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(AppRoute.EXTRA_ROUTE, route.encode())
+        startActivity(launch)
     }
 
     private fun hasAnyActiveFeature(): Boolean {
         return capturingScreen ||
-            lock != null ||
             sidebar != null ||
-            floatingKeepAwake?.isShowing == true ||
-            referenceOverlay != null ||
-            snippetManager?.hasActiveWindows == true
+            overlayHost.hasAnyActive() ||
+            backgroundHost.hasAnyActive()
     }
 
     private fun refresh() {
         val prefs = options()
         val canOverlay = Settings.canDrawOverlays(this)
 
-        // 1. Sync detached FloatingKeepAwake widget
-        if (canOverlay) {
-            floatingKeepAwake?.sync(endTime.value, sessionMs.value)
-            if (floatingKeepAwake?.mode == KeepAwakeFloatMode.NONE) {
-                floatingKeepAwake = null
-            }
-        } else {
-            floatingKeepAwake?.removeImmediate()
-            floatingKeepAwake = null
-        }
+        // 1. Sync all managed overlays through unified OverlayHostManager
+        overlayHost.syncAll(this, canOverlay)
 
-        // 2. Sync floating reference snippet
-        val refBitmap = ReferenceStore.activeBitmap.value
-        if (refBitmap != null && canOverlay) {
-            try {
-                val holder = referenceOverlay ?: ReferenceOverlay(this) {
-                    ReferenceStore.clearActive()
-                    refresh()
-                }.also { referenceOverlay = it }
-                holder.sync(refBitmap)
-            } catch (_: WindowManager.BadTokenException) {
-                clearReferenceOverlay()
-            } catch (_: SecurityException) {
-                clearReferenceOverlay()
-            }
-        } else {
-            if (refBitmap != null) ReferenceStore.clearActive()
-            removeReferenceOverlay()
-        }
-
-        // 3. Sync floating snippet blocks
-        val wantSnippets = SnippetStore.overlayVisible.value && SnippetStore.blocks.value.isNotEmpty()
-        if (wantSnippets && canOverlay) {
-            try {
-                val mgr = snippetManager ?: SnippetOverlayManager(this) {
-                    refresh()
-                }.also { snippetManager = it }
-                mgr.sync()
-            } catch (_: WindowManager.BadTokenException) {
-                SnippetStore.hideAllOverlays()
-                removeSnippetOverlays()
-            } catch (_: SecurityException) {
-                SnippetStore.hideAllOverlays()
-                removeSnippetOverlays()
-            }
-        } else {
-            if (wantSnippets) SnippetStore.hideAllOverlays()
-            removeSnippetOverlays()
-        }
-
-        // 4. Sync edge sidebar (remains active even while Keep-Awake / Reference / Snippets float on screen!)
+        // 2. Sync edge sidebar (remains active even while floating tools are pinned on screen)
         val requestedSidebar = prefs.getBoolean(SIDEBAR, false)
         if (requestedSidebar && canOverlay) {
             try {
                 val edge = sidebar ?: LightSidebar(
                     context = this,
-                    onStart = { beginSession(it); refresh() },
-                    onExtend = { extendSession(it); refresh() },
-                    onStop = { endSession(); refresh() },
-                    onDetachKeepAwake = { mode, sx, sy ->
-                        ensureFloatingKeepAwake().showDetached(mode, sx, sy, endTime.value, sessionMs.value)
-                        refresh()
-                    },
-                    onFocusDetachedKeepAwake = {
-                        floatingKeepAwake?.focusOrExpand()
-                    },
-                    onCloseReference = {
-                        ReferenceStore.clearActive()
-                        refresh()
-                    },
-                    onSpawnSnippet = {
-                        SnippetStore.showOrSpawnFirst(this)
-                        refresh()
-                    },
-                    onHideSnippets = {
-                        SnippetStore.hideAllOverlays()
-                        refresh()
-                    },
-                    onClearSnippets = {
-                        SnippetStore.clearAll(this)
-                        refresh()
-                    }
+                    slotProvidersProvider = ::orderedSidebarSlots,
+                    onOpenAppRoute = ::openAppRoute,
+                    onRequestRefresh = ::refresh
                 ).also { sidebar = it }
                 edge.sync(
                     leftEdge = prefs.getBoolean(LEFT, false),
                     offsetYFraction = edgeOffsetY(),
-                    deadline = endTime.value,
-                    totalMs = sessionMs.value,
-                    isKeepAwakeDetached = floatingKeepAwake?.isShowing == true,
-                    hasReference = ReferenceStore.activeBitmap.value != null,
-                    snippetCount = if (SnippetStore.overlayVisible.value) SnippetStore.blocks.value.size else 0
+                    anyOverlayActive = overlayHost.hasAnyActive()
                 )
             } catch (_: WindowManager.BadTokenException) {
                 disableSidebar()
@@ -466,21 +415,6 @@ class LightService : Service() {
         }
     }
 
-    private fun removeReferenceOverlay() {
-        referenceOverlay?.remove()
-        referenceOverlay = null
-    }
-
-    private fun clearReferenceOverlay() {
-        ReferenceStore.clearActive()
-        removeReferenceOverlay()
-    }
-
-    private fun removeSnippetOverlays() {
-        snippetManager?.removeAll()
-        snippetManager = null
-    }
-
     private fun removeSidebar() {
         sidebar?.remove()
         sidebar = null
@@ -495,25 +429,16 @@ class LightService : Service() {
     private fun notification(): Notification {
         val immutable = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), immutable)
-        val activeTimer = endTime.value > 0L
-        val activeRef = ReferenceStore.activeBitmap.value != null
-        val activeSnippets = SnippetStore.overlayVisible.value && SnippetStore.blocks.value.isNotEmpty()
+        val activeTimer = keepAwakeOverlay.isTimerRunning
+        val summaries = overlayHost.activeSummaries() + backgroundHost.activeSummaries()
+        val activeNames = summaries.mapNotNull { it.notificationLabel }
 
-        val activeNames = buildList {
-            if (activeTimer) add("常亮")
-            if (activeRef) add("参考图")
-            if (activeSnippets) add("分段浮块")
-        }
         val title = when {
             activeNames.isNotEmpty() -> activeNames.joinToString(" · ") + "运行中"
             else -> "侧边栏已开启"
         }
-        val text = when {
-            activeTimer -> "到时自动恢复系统休眠"
-            activeSnippets -> "拖动浮块到目标块可自动合并编号"
-            activeRef -> "单指拖动、双指缩放，点右上角 × 关闭"
-            else -> "点按屏幕边缘即可展开快捷工具"
-        }
+        val text = summaries.firstOrNull { !it.notificationHint.isNullOrBlank() }?.notificationHint
+            ?: "点按屏幕边缘即可展开快捷工具"
 
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_sun)
@@ -525,41 +450,17 @@ class LightService : Service() {
             .setShowWhen(activeTimer)
             .apply {
                 if (activeTimer) {
-                    setWhen(System.currentTimeMillis() + (endTime.value - SystemClock.elapsedRealtime()))
+                    setWhen(System.currentTimeMillis() + (keepAwakeOverlay.activeDeadlineMs - SystemClock.elapsedRealtime()))
                     setUsesChronometer(true)
                     setChronometerCountDown(true)
-                    val addFive = PendingIntent.getService(
-                        this@LightService, 2,
-                        Intent(this@LightService, LightService::class.java).setAction(EXTEND).putExtra(DURATION, 300),
-                        immutable
-                    )
-                    addAction(Notification.Action.Builder(null, "+5 分钟", addFive).build())
-                    val stopTimer = PendingIntent.getService(
-                        this@LightService, 1,
-                        Intent(this@LightService, LightService::class.java).setAction(STOP),
-                        immutable
-                    )
-                    addAction(Notification.Action.Builder(null, "结束常亮", stopTimer).build())
                 }
-                if (activeRef) {
-                    val closeRef = PendingIntent.getService(
-                        this@LightService, 3,
-                        Intent(this@LightService, LightService::class.java).setAction(CLOSE_REF),
-                        immutable
-                    )
-                    addAction(Notification.Action.Builder(null, "关闭参考图", closeRef).build())
-                }
-                if (!activeTimer && activeSnippets) {
-                    val hideSnip = PendingIntent.getService(
-                        this@LightService, 4,
-                        Intent(this@LightService, LightService::class.java).setAction(HIDE_SNIPPETS),
-                        immutable
-                    )
-                    addAction(Notification.Action.Builder(null, "收起浮块", hideSnip).build())
-                }
-                if (!activeTimer && !activeRef && !activeSnippets) {
+                val actions = overlayHost.collectNotificationActions(this@LightService, maxActions = 3)
+                if (actions.isNotEmpty()) {
+                    actions.forEach { addAction(it) }
+                } else {
                     val hideEdge = PendingIntent.getService(
-                        this@LightService, 1,
+                        this@LightService,
+                        1,
                         Intent(this@LightService, LightService::class.java).setAction(HIDE),
                         immutable
                     )
@@ -573,11 +474,8 @@ class LightService : Service() {
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
-        endSession()
-        floatingKeepAwake?.removeImmediate()
-        floatingKeepAwake = null
-        removeReferenceOverlay()
-        removeSnippetOverlays()
+        overlayHost.releaseAll()
+        backgroundHost.stopAll(this)
         removeSidebar()
         getSystemService(AppOpsManager::class.java).stopWatchingMode(overlayChanged)
         unregisterReceiver(screenOff)

@@ -29,6 +29,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.example.forphone.ext.host.TactileBinder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
@@ -601,11 +602,7 @@ internal class SnippetOverlayManager(
         }
 
         private fun shape(color: Int, radiusDp: Int, strokeColor: Int = 0, strokeDp: Int = 1) =
-            GradientDrawable().apply {
-                setColor(color)
-                cornerRadius = ctx.dpf(radiusDp.toFloat())
-                if (strokeColor != 0) setStroke(ctx.dp(strokeDp).coerceAtLeast(1), strokeColor)
-            }
+            TactileBinder.shape(ctx, color, radiusDp, strokeColor, strokeDp)
 
         private fun smallChip(
             text: String,
@@ -614,36 +611,7 @@ internal class SnippetOverlayManager(
             pressedBg: Int,
             haptic: HapticKind = HapticKind.Tap,
             onClick: () -> Unit
-        ): TextView {
-            return TextView(ctx).apply {
-                this.text = text
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
-                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                setTextColor(textColor)
-                gravity = Gravity.CENTER
-                includeFontPadding = false
-                background = shape(bgColor, 7)
-                isClickable = true
-                isFocusable = false
-                setOnTouchListener { v, ev ->
-                    when (ev.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            v.animate().scaleX(0.91f).scaleY(0.91f).setDuration(80).start()
-                            v.background = shape(pressedBg, 7)
-                        }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            v.animate().scaleX(1f).scaleY(1f).setDuration(130).start()
-                            v.background = shape(bgColor, 7)
-                        }
-                    }
-                    false
-                }
-                setOnClickListener {
-                    Haptics.perform(it, haptic)
-                    onClick()
-                }
-            }
-        }
+        ): TextView = TactileBinder.smallChip(ctx, text, textColor, bgColor, pressedBg, 7, haptic, onClick)
 
         private fun rebuildUI() {
             structureSignature = computeSignature(block)

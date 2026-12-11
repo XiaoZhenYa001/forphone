@@ -43,6 +43,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.forphone.ext.host.AppRoute
+import com.example.forphone.ext.model.BuiltInExtensionIds
+import com.example.forphone.ext.model.ExtensionDescriptor
+import com.example.forphone.ext.model.ExtensionId
+import com.example.forphone.ext.registry.ExtensionPrefsSnapshot
+import com.example.forphone.ext.registry.ExtensionPrefsStore
+import com.example.forphone.ext.registry.ExtensionRegistry
 import com.example.forphone.ui.theme.ForPhoneTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -72,10 +79,8 @@ class MainActivity : ComponentActivity() {
     private var left by mutableStateOf(false)
     private var edgeOffset by mutableFloatStateOf(DEFAULT_EDGE_OFFSET_Y)
     private var defaultTime by mutableIntStateOf(300)
-    private var showLightInSidebar by mutableStateOf(true)
-    private var showRefInSidebar by mutableStateOf(true)
-    private var showSnippetInSidebar by mutableStateOf(true)
     private var canNotify by mutableStateOf(true)
+    private var pendingExternalRoute by mutableStateOf<AppRoute?>(null)
 
     private var awaitingOverlay = false
     private var pendingAfterOverlay: (() -> Unit)? = null
@@ -96,11 +101,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ExtensionPrefsStore.ensureMigrated(this)
         SnippetStore.ensureLoaded(this)
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(0, 0), navigationBarStyle = SystemBarStyle.light(0, 0))
         awaitingOverlay = savedInstanceState?.getBoolean("awaitingOverlay") == true
         readOptions()
+        extractRouteFromIntent(intent)?.let { pendingExternalRoute = it }
         setContent { ForPhoneTheme(darkTheme = false, dynamicColor = false) { Home() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractRouteFromIntent(intent)?.let { pendingExternalRoute = it }
+    }
+
+    private fun extractRouteFromIntent(intent: Intent?): AppRoute? {
+        val raw = intent?.getStringExtra(AppRoute.EXTRA_ROUTE) ?: return null
+        intent.removeExtra(AppRoute.EXTRA_ROUTE)
+        return AppRoute.decode(raw)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -127,21 +146,19 @@ class MainActivity : ComponentActivity() {
         left = options().getBoolean(LEFT, false)
         edgeOffset = edgeOffsetY()
         defaultTime = defaultSeconds()
-        showLightInSidebar = isToolShownInSidebar(EdgeAction.KeepAwake)
-        showRefInSidebar = isToolShownInSidebar(EdgeAction.ReferenceImage)
-        showSnippetInSidebar = isToolShownInSidebar(EdgeAction.SnippetBlocks)
+        ExtensionPrefsStore.reload(this)
         canNotify = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun enabledSidebarSet(): Set<EdgeAction> = buildSet {
-        if (showLightInSidebar) add(EdgeAction.KeepAwake)
-        if (showRefInSidebar) add(EdgeAction.ReferenceImage)
-        if (showSnippetInSidebar) add(EdgeAction.SnippetBlocks)
+    private fun toggleToolInSidebar(id: ExtensionId, shown: Boolean) {
+        ExtensionPrefsStore.setShownInSidebar(this, id, shown)
+        if (sidebar && Settings.canDrawOverlays(this)) {
+            LightService.reconcile(this)
+        }
     }
 
-    private fun toggleToolInSidebar(action: EdgeAction, shown: Boolean) {
-        setToolShownInSidebar(action, shown)
-        readOptions()
+    private fun reorderSidebarExtension(fromIndex: Int, toIndex: Int) {
+        ExtensionPrefsStore.moveSidebarOrder(this, fromIndex, toIndex)
         if (sidebar && Settings.canDrawOverlays(this)) {
             LightService.reconcile(this)
         }
@@ -199,36 +216,51 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Home() {
-        var history by rememberSaveable { mutableStateOf(arrayListOf(Destination.Tools.name)) }
+        var history by rememberSaveable { mutableStateOf(arrayListOf(AppRoute.Tools.encode())) }
         var motion by remember { mutableStateOf(NavMotion.Push) }
-        val page = Destination.valueOf(history.last())
+        val page = AppRoute.decode(history.lastOrNull())
         val activeUntil by LightService.deadline.collectAsState()
         val totalMs by LightService.totalDurationMs.collectAsState()
         val activeReference by ReferenceStore.activeBitmap.collectAsState()
         val snippetBlocks by SnippetStore.blocks.collectAsState()
         val snippetsVisible by SnippetStore.overlayVisible.collectAsState()
-        val enabledActions = enabledSidebarSet()
+        val extPrefs by ExtensionPrefsStore.snapshot.collectAsState()
+        val registeredExtensions by ExtensionRegistry.extensions.collectAsState()
+        val visibleSidebarExtensions = remember(extPrefs, registeredExtensions) {
+            ExtensionRegistry.orderedSidebarExtensions(extPrefs)
+        }
+        val homePinnedExtensions = remember(extPrefs, registeredExtensions) {
+            ExtensionRegistry.homePinnedExtensions(extPrefs)
+        }
 
         val back: () -> Unit = {
             motion = NavMotion.Pop
-            history = if (history.size > 1) ArrayList(history.dropLast(1)) else arrayListOf(Destination.Tools.name)
+            history = if (history.size > 1) ArrayList(history.dropLast(1)) else arrayListOf(AppRoute.Tools.encode())
         }
-        val navigate: (Destination) -> Unit = { target ->
+        val navigate: (AppRoute) -> Unit = { target ->
             if (target != page) {
-                if (target in PrimaryTabs && page in PrimaryTabs) {
-                    motion = if (PrimaryTabs.indexOf(target) > PrimaryTabs.indexOf(page)) NavMotion.TabRight else NavMotion.TabLeft
-                    history = arrayListOf(target.name)
-                } else if (target in PrimaryTabs) {
+                if (target in AppRoute.PrimaryTabs && page in AppRoute.PrimaryTabs) {
+                    motion = if (AppRoute.PrimaryTabs.indexOf(target) > AppRoute.PrimaryTabs.indexOf(page)) NavMotion.TabRight else NavMotion.TabLeft
+                    history = arrayListOf(target.encode())
+                } else if (target in AppRoute.PrimaryTabs) {
                     motion = NavMotion.Pop
-                    history = arrayListOf(target.name)
+                    history = arrayListOf(target.encode())
                 } else {
                     motion = NavMotion.Push
-                    history = ArrayList(history + target.name)
+                    history = ArrayList(history + target.encode())
                 }
             }
         }
 
-        BackHandler(enabled = page != Destination.Tools, onBack = back)
+        val externalTarget = pendingExternalRoute
+        LaunchedEffect(externalTarget) {
+            if (externalTarget != null) {
+                pendingExternalRoute = null
+                navigate(externalTarget)
+            }
+        }
+
+        BackHandler(enabled = page != AppRoute.Tools, onBack = back)
         val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { canNotify = it }
 
         AppShell(page = page, navigate = navigate) { currentPage ->
@@ -272,14 +304,15 @@ class MainActivity : ComponentActivity() {
                 PageScrollColumn(
                     page = visible,
                     back = back,
-                    openSettings = { navigate(Destination.Settings) }
+                    openSettings = { navigate(AppRoute.Settings) }
                 ) {
                     when (visible) {
-                        Destination.Tools -> ToolsHome(
+                        AppRoute.Tools -> ToolsHome(
                             enabled = sidebar,
                             left = left,
                             edgeOffset = edgeOffset,
-                            enabledSidebarActions = enabledActions,
+                            visibleSidebarExtensions = visibleSidebarExtensions,
+                            homePinnedExtensions = homePinnedExtensions,
                             deadline = activeUntil,
                             totalMs = totalMs,
                             defaultTime = defaultTime,
@@ -303,23 +336,62 @@ class MainActivity : ComponentActivity() {
                             onHideSnippets = { LightService.hideSnippets(this@MainActivity) },
                             open = navigate
                         )
-                        Destination.Timer -> TimerDetail(activeUntil, totalMs)
-                        Destination.Reference -> ReferenceDetail(activeReference)
-                        Destination.Snippets -> SnippetDetail(snippetBlocks, snippetsVisible)
-                        Destination.Layout -> LayoutDetail(
-                            enabledActions = enabledActions,
+                        is AppRoute.ExtensionDetail -> when (visible.id) {
+                            BuiltInExtensionIds.KeepAwake -> TimerDetail(
+                                deadline = activeUntil,
+                                totalMs = totalMs,
+                                shownInSidebar = BuiltInExtensionIds.KeepAwake in extPrefs.sidebarVisibleIds
+                            )
+                            BuiltInExtensionIds.ReferenceImage -> ReferenceDetail(
+                                activeBitmap = activeReference,
+                                shownInSidebar = BuiltInExtensionIds.ReferenceImage in extPrefs.sidebarVisibleIds
+                            )
+                            BuiltInExtensionIds.SnippetBlocks -> SnippetDetail(
+                                blocks = snippetBlocks,
+                                overlayVisible = snippetsVisible,
+                                shownInSidebar = BuiltInExtensionIds.SnippetBlocks in extPrefs.sidebarVisibleIds
+                            )
+                            else -> {
+                                val desc = ExtensionRegistry.findById(visible.id)
+                                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Column(Modifier.fillMaxWidth().tile(18).border(1.dp, Color(0xFFECEAF3), RoundedCornerShape(18.dp))) {
+                                        ItemRow(
+                                            title = desc?.name ?: visible.id.raw,
+                                            subtitle = desc?.summary ?: "扩展详情页将在后续版本开放",
+                                            icon = R.drawable.design_layers,
+                                            tint = desc?.accentTint ?: Color(0xFFF0EFF5)
+                                        )
+                                    }
+                                    if (desc?.surfaces?.sidebarSupported == true) {
+                                        ToolSidebarToggleCard(
+                                            shownInSidebar = visible.id in extPrefs.sidebarVisibleIds,
+                                            onToggle = { toggleToolInSidebar(visible.id, it) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        AppRoute.Layout -> LayoutDetail(
+                            extPrefs = extPrefs,
+                            visibleSidebarExtensions = visibleSidebarExtensions,
                             hasReference = activeReference != null,
                             hasSnippets = snippetsVisible && snippetBlocks.isNotEmpty()
                         )
-                        Destination.Settings -> {
+                        AppRoute.Settings -> {
                             Column(Modifier.fillMaxWidth().tile(18).border(1.dp, Color(0xFFECEAF3), RoundedCornerShape(18.dp))) {
-                                ItemRow("侧边栏", "启用、左右停靠、65% 高度与工具管理", R.drawable.design_tools, Lavender) { navigate(Destination.Layout) }
+                                ItemRow("侧边栏", "启用、左右停靠、65% 高度与工具管理", R.drawable.design_tools, Lavender) { navigate(AppRoute.Layout) }
                                 HorizontalDivider(color = Line)
-                                ItemRow("屏幕常亮", "选时常亮与侧栏开关（默认 ${formatDurationCompact(defaultTime)}）", R.drawable.design_sun, WarmTint) { navigate(Destination.Timer) }
+                                ItemRow("屏幕常亮", "选时常亮与侧栏开关（默认 ${formatDurationCompact(defaultTime)}）", R.drawable.design_sun, WarmTint) {
+                                    navigate(AppRoute.ExtensionDetail(BuiltInExtensionIds.KeepAwake))
+                                }
                                 HorizontalDivider(color = Line)
-                                ItemRow("悬浮参考图", "实时抓屏或选图框选贴屏", R.drawable.ic_crop, Color(0xFFECE7F9)) { navigate(Destination.Reference) }
+                                ItemRow("悬浮参考图", "实时抓屏或选图框选贴屏", R.drawable.ic_crop, Color(0xFFECE7F9)) {
+                                    navigate(AppRoute.ExtensionDetail(BuiltInExtensionIds.ReferenceImage))
+                                }
                                 HorizontalDivider(color = Line)
-                                ItemRow("分段浮块", "空白输入块与拖拽自动编号", R.drawable.ic_snippet, CoolTint) { navigate(Destination.Snippets) }
+                                ItemRow("分段浮块", "空白输入块与拖拽自动编号", R.drawable.ic_snippet, CoolTint) {
+                                    navigate(AppRoute.ExtensionDetail(BuiltInExtensionIds.SnippetBlocks))
+                                }
                             }
                             if (!canNotify && Build.VERSION.SDK_INT >= 33) {
                                 SectionTitle("通知", top = 18)
@@ -330,13 +402,26 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        Destination.Devices, Destination.Extensions -> {
-                            val devices = visible == Destination.Devices
+                        AppRoute.Devices, AppRoute.Extensions -> {
+                            val devices = visible == AppRoute.Devices
                             Column(Modifier.fillMaxWidth().tile(18).border(1.dp, Color(0xFFECEAF3), RoundedCornerShape(18.dp))) {
                                 ItemRow(
                                     if (devices) "暂无已连接设备" else "暂无已安装扩展",
-                                    if (devices) "跨设备连接能力将在后续版本开放" else "扩展工具目录将在后续版本开放",
+                                    if (devices) "跨设备连接能力将在后续版本开放" else "扩展底座已就绪，添加扩展与接力能力将在下一阶段开放",
                                     if (devices) R.drawable.design_monitor else R.drawable.design_layers,
+                                    Color(0xFFF0EFF5)
+                                )
+                            }
+                        }
+                        is AppRoute.ExtensionCreateWizard,
+                        is AppRoute.ExtensionImportReview,
+                        is AppRoute.ExtensionCustomize,
+                        is AppRoute.ExtensionDiagnostics -> {
+                            Column(Modifier.fillMaxWidth().tile(18).border(1.dp, Color(0xFFECEAF3), RoundedCornerShape(18.dp))) {
+                                ItemRow(
+                                    ExtensionRegistry.titleFor(visible),
+                                    "该扩展工作页将在后续阶段接入",
+                                    R.drawable.design_layers,
                                     Color(0xFFF0EFF5)
                                 )
                             }
@@ -349,12 +434,19 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun LayoutDetail(
-        enabledActions: Set<EdgeAction>,
+        extPrefs: ExtensionPrefsSnapshot,
+        visibleSidebarExtensions: List<ExtensionDescriptor>,
         hasReference: Boolean,
         hasSnippets: Boolean
     ) {
         val view = LocalView.current
         val activeUntil by LightService.deadline.collectAsState()
+        val eligibleExtensions = remember(extPrefs) { ExtensionRegistry.allSidebarEligibleOrdered(extPrefs) }
+        val runningIds = buildSet {
+            if (activeUntil > 0L) add(BuiltInExtensionIds.KeepAwake)
+            if (hasReference) add(BuiltInExtensionIds.ReferenceImage)
+            if (hasSnippets) add(BuiltInExtensionIds.SnippetBlocks)
+        }
         val percentFloat = ((0.5f + edgeOffset) * 100f).coerceIn(20f, 85f)
         val anchorPercent = percentFloat.roundToInt()
         val customizedOffset = abs(edgeOffset - DEFAULT_EDGE_OFFSET_Y) > 0.008f
@@ -364,10 +456,8 @@ class MainActivity : ComponentActivity() {
             enabled = sidebar,
             left = left,
             edgeOffset = edgeOffset,
-            enabledSidebarActions = enabledActions,
-            active = activeUntil > 0L,
-            hasReference = hasReference,
-            hasSnippets = hasSnippets,
+            visibleSidebarExtensions = visibleSidebarExtensions,
+            runningExtensionIds = runningIds,
             onToggleSidebar = ::changeSidebar,
             onChangeLeft = ::changeLeft
         )
@@ -472,26 +562,63 @@ class MainActivity : ComponentActivity() {
                 .border(1.dp, Color(0xFFECEAF3), RoundedCornerShape(18.dp))
                 .padding(horizontal = 14.dp)
         ) {
-            sidebarTools.forEachIndexed { idx, item ->
+            eligibleExtensions.forEachIndexed { idx, item ->
                 if (idx > 0) HorizontalDivider(color = Line)
-                val edge = requireNotNull(item.edge)
-                val checked = edge in enabledActions
+                val checked = item.id in extPrefs.sidebarVisibleIds
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .tactileClickable(scaleDown = 0.985f, role = Role.Switch, haptic = HapticKind.Tick) {
-                            toggleToolInSidebar(edge, !checked)
+                            toggleToolInSidebar(item.id, !checked)
                         }
                         .heightIn(min = 58.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.size(36.dp).tile(11, item.tint), contentAlignment = Alignment.Center) {
-                        Glyph(item.icon, Modifier.size(19.dp))
+                    Box(Modifier.size(36.dp).tile(11, item.accentTint), contentAlignment = Alignment.Center) {
+                        ExtensionGlyph(item.icon, Modifier.size(19.dp))
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                         Copy(item.name, 15, 20, weight = FontWeight.Medium)
                         Spacer(Modifier.height(2.dp))
-                        Copy(item.detail, 12, 16, Secondary)
+                        Copy(item.summary, 12, 16, Secondary)
+                    }
+                    if (eligibleExtensions.size > 1) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(end = 6.dp)
+                        ) {
+                            val canUp = idx > 0
+                            val canDown = idx < eligibleExtensions.lastIndex
+                            Box(
+                                Modifier
+                                    .size(24.dp)
+                                    .tile(7, PageColor)
+                                    .tactileClickable(enabled = canUp, scaleDown = 0.9f, haptic = HapticKind.Tick) {
+                                        val globalOrder = extPrefs.sidebarOrder
+                                        val from = globalOrder.indexOf(item.id)
+                                        val to = globalOrder.indexOf(eligibleExtensions[idx - 1].id)
+                                        if (from >= 0 && to >= 0) reorderSidebarExtension(from, to)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Copy("↑", 11, 13, if (canUp) Secondary else Secondary.copy(alpha = 0.28f), FontWeight.SemiBold)
+                            }
+                            Box(
+                                Modifier
+                                    .size(24.dp)
+                                    .tile(7, PageColor)
+                                    .tactileClickable(enabled = canDown, scaleDown = 0.9f, haptic = HapticKind.Tick) {
+                                        val globalOrder = extPrefs.sidebarOrder
+                                        val from = globalOrder.indexOf(item.id)
+                                        val to = globalOrder.indexOf(eligibleExtensions[idx + 1].id)
+                                        if (from >= 0 && to >= 0) reorderSidebarExtension(from, to)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Copy("↓", 11, 13, if (canDown) Secondary else Secondary.copy(alpha = 0.28f), FontWeight.SemiBold)
+                            }
+                        }
                     }
                     Switch(
                         checked = checked,
@@ -504,7 +631,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun ReferenceDetail(activeBitmap: Bitmap?) {
+    private fun ReferenceDetail(activeBitmap: Bitmap?, shownInSidebar: Boolean) {
         val hasSource = ReferenceStore.sourceBitmap != null
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(
@@ -651,14 +778,14 @@ class MainActivity : ComponentActivity() {
             }
 
             ToolSidebarToggleCard(
-                shownInSidebar = showRefInSidebar,
-                onToggle = { toggleToolInSidebar(EdgeAction.ReferenceImage, it) }
+                shownInSidebar = shownInSidebar,
+                onToggle = { toggleToolInSidebar(BuiltInExtensionIds.ReferenceImage, it) }
             )
         }
     }
 
     @Composable
-    private fun SnippetDetail(blocks: List<SnippetBlock>, overlayVisible: Boolean) {
+    private fun SnippetDetail(blocks: List<SnippetBlock>, overlayVisible: Boolean, shownInSidebar: Boolean) {
         val clipboard = remember { getSystemService(ClipboardManager::class.java) }
         val activeFloating = overlayVisible && blocks.isNotEmpty()
 
@@ -828,14 +955,14 @@ class MainActivity : ComponentActivity() {
             }
 
             ToolSidebarToggleCard(
-                shownInSidebar = showSnippetInSidebar,
-                onToggle = { toggleToolInSidebar(EdgeAction.SnippetBlocks, it) }
+                shownInSidebar = shownInSidebar,
+                onToggle = { toggleToolInSidebar(BuiltInExtensionIds.SnippetBlocks, it) }
             )
         }
     }
 
     @Composable
-    private fun TimerDetail(deadline: Long, totalMs: Long) {
+    private fun TimerDetail(deadline: Long, totalMs: Long, shownInSidebar: Boolean) {
         val remainingMs = rememberRemainingMs(deadline)
         val active = deadline > 0L && remainingMs > 0L
         var duration by rememberSaveable(defaultTime) { mutableIntStateOf(defaultTime) }
@@ -1015,8 +1142,8 @@ class MainActivity : ComponentActivity() {
             }
 
             ToolSidebarToggleCard(
-                shownInSidebar = showLightInSidebar,
-                onToggle = { toggleToolInSidebar(EdgeAction.KeepAwake, it) }
+                shownInSidebar = shownInSidebar,
+                onToggle = { toggleToolInSidebar(BuiltInExtensionIds.KeepAwake, it) }
             )
         }
     }

@@ -18,29 +18,16 @@ internal const val DEFAULT_EDGE_OFFSET_Y = 0.15f
 internal const val MIN_EDGE_OFFSET_Y = -0.30f
 internal const val MAX_EDGE_OFFSET_Y = 0.35f
 
-// Per-tool sidebar visibility preferences
+// Legacy per-tool sidebar visibility keys retained for one-time migration into ExtensionPrefsStore
 internal const val SHOW_IN_SIDEBAR_LIGHT = "sidebar_show_light"
 internal const val SHOW_IN_SIDEBAR_REFERENCE = "sidebar_show_reference"
 internal const val SHOW_IN_SIDEBAR_SNIPPET = "sidebar_show_snippet"
 internal const val SAVED_SNIPPETS_JSON = "saved_snippet_blocks_v1"
 
-internal fun sidebarPrefKey(action: EdgeAction): String = when (action) {
-    EdgeAction.KeepAwake -> SHOW_IN_SIDEBAR_LIGHT
-    EdgeAction.ReferenceImage -> SHOW_IN_SIDEBAR_REFERENCE
-    EdgeAction.SnippetBlocks -> SHOW_IN_SIDEBAR_SNIPPET
-}
-
 internal fun Context.options() = getSharedPreferences("light_options", Context.MODE_PRIVATE)
 internal fun Context.defaultSeconds() = options().getInt(DURATION, 300).coerceIn(1, MAX_SECONDS)
 internal fun Context.edgeOffsetY() =
     options().getFloat(EDGE_OFFSET_Y, DEFAULT_EDGE_OFFSET_Y).coerceIn(MIN_EDGE_OFFSET_Y, MAX_EDGE_OFFSET_Y)
-
-internal fun Context.isToolShownInSidebar(action: EdgeAction): Boolean =
-    options().getBoolean(sidebarPrefKey(action), true)
-
-internal fun Context.setToolShownInSidebar(action: EdgeAction, shown: Boolean) {
-    options().edit().putBoolean(sidebarPrefKey(action), shown).apply()
-}
 
 internal val ChineseNumerals = arrayOf("零", "一", "二", "三", "四", "五", "六", "七", "八", "九")
 
